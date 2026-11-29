@@ -6,10 +6,11 @@ from outcomes import bind_rows, load_state, load_states, save_state, signature, 
 from google_access import google_session, SheetsWriter
 
 
-def eligible(recipients, today, states, moment=None, lead_callbacks=False, phone_history=None):
+def eligible(recipients, today, states, moment=None, lead_callbacks=False, phone_history=None, blocked_phones=None):
     yesterday=today-dt.timedelta(days=1)
     result=[]
     for recipient in recipients:
+        if recipient['phone'] in (blocked_phones or set()):continue
         if not recipient.get('sourceDate'):
             continue
         date=dt.date.fromisoformat(recipient['sourceDate'])
@@ -30,9 +31,9 @@ def eligible(recipients, today, states, moment=None, lead_callbacks=False, phone
                 continue
         row=dict(recipient)
         if phone_history is not None:
-            from outcomes import merge_calls, calls_complete
+            from outcomes import merge_calls, lead_has_connected
             known=merge_calls(phone_history.get(recipient['phone'],[]),(prior or {}).get('calls',[]))
-            if not callback and (len(known)>=2 or calls_complete(known,'lead')):continue
+            if lead_has_connected(known) or len(known)>=2:continue
             if known:row['prior_calls']=known
         if callback:row['_callback_due']=callback['due_at']
         row['_carryover']=bool(prior and prior.get('closed_campaign') and prior.get('state')=='pending')
@@ -46,12 +47,12 @@ def eligible(recipients, today, states, moment=None, lead_callbacks=False, phone
 
 def known_lead_phone_history():
     """Row UUID changes must never make a previously called phone look fresh."""
-    from outcomes import pending_manifests, merge_calls
+    from outcomes import pending_manifests, merge_calls, load_lead_phone_history
     jobs=[j for _,j in pending_manifests() if j.get('type')=='lead' and
           j.get('source') not in ('test','test_lead','test_payment','qwqer')]
     stored=load_states({state_key(r['source_ref']['row_id']) for j in jobs for r in j['recipients']
                         if r.get('source_ref',{}).get('row_id')})
-    history={}
+    history=load_lead_phone_history()
     for job in jobs:
         for row in job['recipients']:
             if row.get('source_ref',{}).get('source') not in ('swiggy','zomato'):continue
@@ -60,6 +61,41 @@ def known_lead_phone_history():
             if prior.get('signature')==signature(row):calls=merge_calls(calls,prior.get('calls',[]))
             history[row['phone']]=merge_calls(history.get(row['phone'],[]),calls)
     return history
+
+
+def lead_unresolved_phones(except_run=None):
+        from outcomes import pending_manifests
+        jobs=[j for _,j in pending_manifests() if j.get('type')=='lead' and not j.get('test')
+              and j.get('source') not in ('test','test_lead','test_payment','qwqer')]
+        states=load_states({state_key(r['source_ref']['row_id']) for j in jobs for r in j['recipients'] if r.get('source_ref',{}).get('row_id')})
+        return {r['phone'] for j in jobs if j['runId']!=except_run for r in j['recipients']
+                    if not (s:=states.get(state_key(r.get('source_ref',{}).get('row_id',''))) or {}) or
+                    (s.get('state') in ('submitted','uncertain') and s.get('run_id')!=except_run) or
+                    (s.get('state')=='complete' and not s.get('calls'))}
+
+
+def validate_lead_job(job, history=None, unresolved=None):
+    """Final fail-closed check before a production lead campaign can be submitted."""
+    if job.get('type')!='lead' or job.get('test') or job.get('source') in ('test','test_lead','test_payment'):return
+    from outcomes import merge_calls, lead_has_connected, TERMINAL
+    from insightdesk_bridge import IST
+    if history is None:history=known_lead_phone_history()
+    if unresolved is None:unresolved=lead_unresolved_phones(job['runId'])
+    normalized={}
+    for p,cs in history.items():
+        key=''.join(filter(str.isdigit,p))[-10:]
+        normalized[key]=merge_calls(normalized.get(key,[]),cs)
+    blocked={''.join(filter(str.isdigit,p))[-10:] for p in unresolved}
+    for r in job['recipients']:
+        p=''.join(filter(str.isdigit,r['phone']))[-10:]
+        cs=merge_calls(normalized.get(p,[]),r.get('prior_calls',[]))
+        if p in blocked:raise ValueError('Lead has an unresolved prior submission; no campaign was submitted.')
+        if lead_has_connected(cs):raise ValueError('Previously connected lead excluded by phone history; no campaign was submitted.')
+        if any(c.get('Status','').casefold() not in TERMINAL for c in cs):raise ValueError('Lead call history is not terminal; no campaign was submitted.')
+        if len(cs)!=len(merge_calls(r.get('prior_calls',[]),[])):
+            raise ValueError('Lead history changed after selection; no campaign was submitted.')
+        exception=(job.get('approved_extra_attempt_date')==dt.datetime.now(IST).date().isoformat() and r.get('approved_attempt_limit')==3)
+        if len(cs)>=(3 if exception else 2):raise ValueError('Lead attempt limit reached; no campaign was submitted.')
 
 
 def plan(kind, today, moment=None):
@@ -92,7 +128,8 @@ def plan(kind, today, moment=None):
     stored=load_states([state_key(r['source_ref']['row_id']) for r in recipients])
     states={r['source_ref']['row_id']:stored.get(state_key(r['source_ref']['row_id'])) for r in recipients}
     queue=eligible(recipients,today,states,moment,lead_callbacks=kind=='lead',
-                   phone_history=known_lead_phone_history() if kind=='lead' else None)
+                   phone_history=known_lead_phone_history() if kind=='lead' else None,
+                   blocked_phones=lead_unresolved_phones() if kind=='lead' else None)
     yesterday=(today-dt.timedelta(days=1)).isoformat()
     fresh=[r for r in queue if r['sourceDate']==yesterday]
     callbacks=[r for r in queue if r.get('_callback_due')]

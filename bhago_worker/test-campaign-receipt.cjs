@@ -1,0 +1,23 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {validateCard,verifyCreated}=require('./campaign-receipt.cjs');
+const job={campaignName:'Payment_Reminder_2026-11-27_example',recipients:Array(31).fill({})};
+const settings={agent:'Bhago Payment recovery Agent outbound'};
+const text=status=>`${job.campaignName}\nINSTANT\n${settings.agent}\n${status}\nPROGRESS\n0%\nCALLS\n0/31\nSUCCESS\n0%\nFAILED\n0`;
+assert.equal(validateCard(text('Active'),job,settings).recipientCount,31);
+assert.equal(validateCard(text('Completed'),job,settings).campaign_status,'Completed');
+assert.equal(validateCard(text('Active').replace('CALLS\n0/31','Calls0 /31'),job,settings).recipientCount,31);
+for(const bad of [text('Draft'),text('Active').replace('0/31','0/0'),text('Active').replace(settings.agent,'Other agent'),text('Active').replace(job.campaignName,'Other campaign')]) assert.throws(()=>validateCard(bad,job,settings));
+(async()=>{
+  let navigations=0,waits=0;
+  const heading={async waitFor(){if(++waits===1)throw Error('Delayed response');},async count(){return 1;}};
+  const page={getByRole(){return heading;},async goto(){navigations++;},locator(){return {filter(){return {async count(){return 1;},async innerText(){return text('Active');}};}};}};
+  assert.equal((await verifyCreated(page,job,settings)).campaign_status,'Active');
+  assert.equal(navigations,1,'Reconcile by reading, without repeating submission');
+  let reads=0;
+  page.locator=()=>({filter:()=>({count:async()=>1,innerText:async()=>++reads<3?text('Active').replace('0/31','0/0'):text('Active')})});
+  assert.equal((await verifyCreated(page,job,settings)).recipientCount,31,'Wait for recipient counts to hydrate before declaring uncertainty');
+  page.locator=()=>({filter:()=>({count:async()=>2})});
+  await assert.rejects(()=>verifyCreated(page,job,settings),/ambiguous/);
+  console.log('Campaign receipts: identity, total, active status, ambiguity and delayed reconciliation passed.');
+})().catch(e=>{console.error(e);process.exitCode=1;});

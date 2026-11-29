@@ -540,6 +540,10 @@ def preview(run):
         job = {"runId": run["id"], "source": run["source"], "type": run["calling_type"], "test": run["source"] in TEST_SOURCES,
                "campaignName": name, "recipients": rows, "sourceSnapshot": snapshot}
         job['totalAttempts']=campaign_attempt_budget(run,rows)
+        if run.get('approved_extra_attempt_date'):job['approved_extra_attempt_date']=run['approved_extra_attempt_date']
+        if os.environ.get('BHAGO_RESULTS_ENABLED')=='true':
+            from backlog import validate_lead_job
+            validate_lead_job(job)
         if os.environ.get('BHAGO_RESULTS_ENABLED') == 'true':
             register_manifest(job)
         atomic_json(JOBS / (run["id"] + ".json"), job)
@@ -570,6 +574,9 @@ def launch(run):
         _, _, snapshot = read_source(run)
         if snapshot != job["sourceSnapshot"]:
             raise ValueError("The saved sheet or its calling data changed after preview. Start a new run to review the new counts.")
+        if os.environ.get('BHAGO_RESULTS_ENABLED')=='true':
+            from backlog import validate_lead_job
+            validate_lead_job(job)
         if os.environ.get('BHAGO_RESULTS_ENABLED') == 'true':
             from outcomes import mark_submitted
             mark_submitted(job,'uncertain')

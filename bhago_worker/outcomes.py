@@ -33,6 +33,47 @@ def calls_complete(calls, kind):
         result_values(c,kind)['Duration (seconds)'] not in (0,'') for c in calls)
 
 
+def lead_has_connected(calls):
+    # A connected status remains a connection even if duration telemetry is missing/zero.
+    return any(c.get('Status','').casefold() in ('ended','completed') or
+               result_values(c,'lead')['Duration (seconds)'] not in (0,'') for c in calls)
+
+
+def lead_phone_key(phone):
+    digits=re.sub(r'\D','',phone)[-10:]
+    if len(digits)!=10:raise ValueError('Invalid lead phone history identity')
+    return 'bhago:18:lead-phone:'+hashlib.sha256(digits.encode()).hexdigest()
+
+
+def load_lead_phone_history():
+    from insightdesk_bridge import connect
+    from credential_store import cipher
+    with connect() as db,db.cursor() as cur:
+        cur.execute('SELECT value FROM app_settings WHERE key LIKE %s',('bhago:18:lead-phone:%',))
+        codec=cipher();records=[json.loads(codec.decrypt(v.encode())) for (v,) in cur.fetchall()]
+    return {r['phone']:r['calls'] for r in records}
+
+
+def remember_lead_phone_history(history):
+    """Append immutable call IDs per normalized phone, independently of editable source rows."""
+    from insightdesk_bridge import connect,now
+    from credential_store import cipher
+    from psycopg2.extras import execute_values
+    items={lead_phone_key(p):{'phone':'+91'+re.sub(r'\D','',p)[-10:],'calls':merge_calls(cs,[])}
+           for p,cs in history.items() if cs}
+    if not items:return
+    codec=cipher()
+    with connect() as db,db.cursor() as cur:
+        cur.execute('SELECT pg_advisory_xact_lock(%s)',(184183,))
+        cur.execute('SELECT key,value FROM app_settings WHERE key = ANY(%s)',(list(items),))
+        for key,value in cur.fetchall():
+            old=json.loads(codec.decrypt(value.encode()))
+            items[key]['calls']=merge_calls(old.get('calls',[]),items[key]['calls'])
+        payload=[(k,codec.encrypt(json.dumps(dict(v,updated_at=now())).encode()).decode()) for k,v in items.items()]
+        execute_values(cur,'INSERT INTO app_settings(key,value,created_at,updated_at) VALUES %s ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()',
+                       payload,template='(%s,%s,NOW(),NOW())')
+
+
 def clean(value):
     value = str(value or '').strip()
     return '' if value.casefold() in EMPTY else value
@@ -237,6 +278,20 @@ def register_manifest(job):
 
 
 def mark_submitted(job, state='submitted'):
+    if job.get('type')=='lead' and not job.get('test'):
+        # Preserve the old manifest's actual phone before a source-row state is replaced.
+        keys=[state_key(r['source_ref']['row_id']) for r in job['recipients'] if r.get('source_ref',{}).get('row_id')]
+        previous=load_states(keys);old_jobs={j['runId']:j for _,j in pending_manifests()}
+        history=collections.defaultdict(list)
+        for r in job['recipients']:
+            if r.get('source_ref',{}).get('source') not in ('swiggy','zomato'):continue
+            history[r['phone']].extend(r.get('prior_calls',[]))
+            prior=previous.get(state_key(r['source_ref'].get('row_id',''))) or {}
+            old=old_jobs.get(prior.get('run_id'),{})
+            for old_row in old.get('recipients',[]):
+                if old_row.get('source_ref',{}).get('row_id')==r['source_ref'].get('row_id'):
+                    history[old_row['phone']].extend(prior.get('calls',[]));break
+        remember_lead_phone_history(history)
     for r in job['recipients']:
         ref=r.get('source_ref') or {}
         if not ref.get('row_id'):
@@ -323,6 +378,13 @@ def reconcile_export(text):
     with google_session(write=True) as session:
         writer=SheetsWriter(session)
         manifests=pending_manifests()
+        history=collections.defaultdict(list)
+        for _,job in manifests:
+            if job.get('type')!='lead' or job.get('test'):continue
+            for r in job['recipients']:
+                if r.get('source_ref',{}).get('source') in ('swiggy','zomato'):
+                    history[r['phone']].extend(grouped.get((job['campaignName'],r['phone']),[]))
+        remember_lead_phone_history(history)
         keys=[state_key(r['source_ref']['row_id']) for _,job in manifests for r in job['recipients'] if (r.get('source_ref') or {}).get('row_id')]
         keys+=['bhago:18:inflight:lead','bhago:18:inflight:payment']
         states=load_states(keys)

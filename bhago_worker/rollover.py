@@ -51,6 +51,13 @@ def settle(kind, moment):
             actual={'+91'+''.join(filter(str.isdigit,c.get('To Number','')))[-10:] for c in exported}
             if actual!=expected or any(c.get('Status','').casefold() not in TERMINAL for c in exported):
                 remaining.append(closed);continue
+        if kind=='lead':
+            from outcomes import remember_lead_phone_history
+            history={r['phone']:merge_calls(r.get('prior_calls',[]),[
+                c for c in exported if c.get('Campaign Name')==job['campaignName'] and
+                ''.join(filter(str.isdigit,c.get('To Number','')))[-10:]==r['phone'][-10:]])
+                for r in job['recipients']}
+            remember_lead_phone_history(history)
         held=False
         with google_session(write=True) as session:
             writer=SheetsWriter(session)
