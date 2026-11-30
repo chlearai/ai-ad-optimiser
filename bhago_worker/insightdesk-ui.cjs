@@ -85,13 +85,12 @@ exports.run=async function(ctx,request) {
     await assertWorkspace(page);
     await page.getByRole('button',{name:'+ Create Campaign',exact:true}).waitFor({timeout:15000});
     if(await page.getByRole('heading',{name:job.campaignName,exact:true}).count()) throw new Error('Campaign already exists');
-    // The dashboard also renders caller numbers in its queue. Use the dedicated
-    // form so a queue refresh cannot redirect a number selection behind a modal.
-    await page.getByRole('link',{name:'Create Campaign',exact:true}).click();
-    await page.waitForURL('**/dashboard/campaign-calls/create');
+    await page.getByRole('button',{name:'+ Create Campaign',exact:true}).click();
     await page.getByPlaceholder('Enter',{exact:true}).fill(job.campaignName);
     await page.getByRole('button',{name:'Select phone number...',exact:true}).click();
-    await page.getByText(settings.number,{exact:true}).last().click();
+    // The queue behind the form can also show this number. Click only the menu item.
+    await page.locator('div.cursor-pointer.select-none')
+      .filter({has:page.getByText(settings.number,{exact:true})}).click();
     await page.getByRole('button',{name:'Select agent...',exact:true}).click();
     await page.getByText(settings.agent,{exact:true}).last().click();
     await page.getByRole('button',{name:'Upload CSV',exact:true}).click();
