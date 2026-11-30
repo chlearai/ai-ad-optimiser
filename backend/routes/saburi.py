@@ -1,4 +1,6 @@
-"""Saved client-facing Google Sheet link for the Saburi InsightDesk account."""
+"""Saved client-facing Google Sheet links for the Saburi InsightDesk account."""
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -27,19 +29,21 @@ class SaburiSheetLink(BaseModel):
 
 
 @router.get("/{account_id}/sheet")
-def get_sheet_link(account_id: int, db: Session = Depends(get_db), user=Depends(get_current_user_required)):
+def get_sheet_link(account_id: int, source: Literal["leads", "facebook_instagram"] = "leads",
+                   db: Session = Depends(get_db), user=Depends(get_current_user_required)):
     _sheet_access(account_id, db, user)
-    row = db.query(AppSetting).filter_by(key=f"saburi:{account_id}:sheet:leads").first()
+    row = db.query(AppSetting).filter_by(key=f"saburi:{account_id}:sheet:{source}").first()
     return {"url": row.value or "" if row else ""}
 
 
 @router.put("/{account_id}/sheet")
 def save_sheet_link(account_id: int, body: SaburiSheetLink,
+                    source: Literal["leads", "facebook_instagram"] = "leads",
                     db: Session = Depends(get_db), user=Depends(get_current_user_required)):
     _sheet_access(account_id, db, user)
     url = validate_sheet_url(body.url)
     db.query(Account).filter_by(id=account_id).with_for_update().first()
-    key = f"saburi:{account_id}:sheet:leads"
+    key = f"saburi:{account_id}:sheet:{source}"
     row = db.query(AppSetting).filter_by(key=key).first()
     if row:
         row.value = url
