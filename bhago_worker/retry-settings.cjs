@@ -1,5 +1,7 @@
 'use strict';
-exports.configure=async function(page,totalAttempts=2){
+const outcomes=['No Answer','Busy','Declined','Inactivity','Voicemail','AI / Technical Error','Unknown Error','ASR Error'];
+exports.retryOutcomes=kind=>kind==='lead'?['No Answer','Busy','Declined']:outcomes.filter(x=>x!=='Inactivity');
+exports.configure=async function(page,totalAttempts=2,kind='payment'){
   if(![1,2].includes(totalAttempts))throw new Error('Invalid remaining attempt budget');
   const toggle=page.locator('#retry-toggle');
   if(totalAttempts===1){
@@ -27,10 +29,10 @@ exports.configure=async function(page,totalAttempts=2){
     await decrease.click();
   }
   if((await decrease.locator('..').locator('span').innerText()).trim()!=='5m') throw new Error('Retry interval verification failed');
-  for(const label of ['No Answer','Busy','Declined','Inactivity','Voicemail','AI / Technical Error','Unknown Error','ASR Error']) {
+  for(const label of outcomes) {
     const button=page.getByRole('button',{name:label,exact:true});
     const selected=(await button.getAttribute('class')).includes('border-primary');
-    const wanted=label!=='Inactivity';
+    const wanted=exports.retryOutcomes(kind).includes(label);
     if(selected!==wanted) await button.click();
     if((await button.getAttribute('class')).includes('border-primary')!==wanted) throw new Error('Retry outcome verification failed');
   }

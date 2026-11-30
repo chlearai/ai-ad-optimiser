@@ -120,7 +120,7 @@ exports.run=async function(ctx,request) {
       }
       if((await down.locator('..').locator('span').innerText()).trim()!==target+suffix) throw new Error(label+' verification failed');
     }
-    await require('./retry-settings.cjs').configure(page,job.totalAttempts??2);
+    await require('./retry-settings.cjs').configure(page,job.totalAttempts??2,job.type);
     const mode=page.getByRole('button',{name:'Send Now Calls start immediately',exact:true});
     if(!(await mode.getAttribute('class')).includes('border-primary')) await mode.click();
     if(!(await mode.getAttribute('class')).includes('border-primary')) throw new Error('Send Now mode is not selected');
