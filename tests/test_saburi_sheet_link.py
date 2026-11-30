@@ -84,6 +84,25 @@ class SaburiSheetTests(unittest.TestCase):
         self.user.access_insightdesk = False
         self.assertEqual(self.client.put('/api/saburi/1/sheet', json={'url': ''}).status_code, 403)
 
+    def test_social_link_is_independent_and_uses_same_rules(self):
+        original = '/api/saburi/1/sheet'
+        social = original + '?source=facebook_instagram'
+        lead_url = 'https://docs.google.com/spreadsheets/d/leads/edit'
+        social_url = 'https://docs.google.com/spreadsheets/d/social/edit#gid=42'
+        self.assertEqual(self.client.put(original, json={'url': lead_url}).status_code, 200)
+        self.assertEqual(self.client.get(social).json(), {'url': ''})
+        self.assertEqual(self.client.put(social, json={'url': social_url}).status_code, 200)
+        self.assertEqual(self.client.get(social).json(), {'url': social_url})
+        self.assertEqual(self.client.put(social, json={'url': 'https://example.com'}).status_code, 400)
+        self.assertEqual(self.client.put(social, json={'url': ''}).status_code, 200)
+        self.assertEqual(self.client.get(social).json(), {'url': ''})
+        self.assertEqual(self.client.get(original).json(), {'url': lead_url})
+        self.assertEqual(self.client.get(original + '?source=unknown').status_code, 422)
+        self.assertEqual(self.client.get('/api/saburi/2/sheet?source=facebook_instagram').status_code, 404)
+        self.user.role = 'user'
+        self.assertEqual(self.client.get(social).status_code, 403)
+        self.assertEqual(self.client.put(social, json={'url': social_url}).status_code, 403)
+
     def test_bad_urls_do_not_save(self):
         for url in ('javascript:alert(1)', 'https://docs.google.com.evil.test/spreadsheets/d/abc', 'https://user@docs.google.com/spreadsheets/d/abc', 'https://docs.google.com/document/d/abc'):
             self.assertEqual(self.client.put('/api/saburi/1/sheet', json={'url': url}).status_code, 400)
