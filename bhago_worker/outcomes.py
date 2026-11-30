@@ -202,10 +202,16 @@ def identity_matches(row, recipient, indices):
             return False
         if recipient.get('sourceDate'):
             from insightdesk_bridge import lead_date
-            if indices[3] is None or lead_date(row[indices[3]]).isoformat()!=recipient['sourceDate']:
+            from openpyxl.utils.datetime import from_excel
+            if indices[3] is None:
+                return False
+            value = row[indices[3]]
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                value = from_excel(value)
+            if lead_date(value).isoformat() != recipient['sourceDate']:
                 return False
         return True
-    except (ValueError, IndexError):
+    except (ValueError, IndexError, OverflowError):
         return False
 
 
