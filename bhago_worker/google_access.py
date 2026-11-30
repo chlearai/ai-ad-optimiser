@@ -106,12 +106,12 @@ class SheetsWriter:
     def metadata(self, spreadsheet_id):
         return self.request('GET', spreadsheet_id, params={'fields':'sheets(properties,protectedRanges(requestingUserCanEdit,range))'})
 
-    def values(self, spreadsheet_id, ranges, formulas=False):
+    def values(self, spreadsheet_id, ranges, formulas=False, *, serial_dates=False):
         result=[]
         for offset in range(0,len(ranges),80):
             data = self.request('GET', spreadsheet_id, '/values:batchGet', params={
                 'ranges':ranges[offset:offset+80], 'valueRenderOption':'FORMULA' if formulas else 'UNFORMATTED_VALUE',
-                'dateTimeRenderOption':'FORMATTED_STRING'})
+                'dateTimeRenderOption':'SERIAL_NUMBER' if serial_dates else 'FORMATTED_STRING'})
             result.extend(r.get('values', []) for r in data.get('valueRanges', []))
         if len(result)!=len(ranges):raise ValueError('Google returned an incomplete range response; no row will be guessed.')
         return result

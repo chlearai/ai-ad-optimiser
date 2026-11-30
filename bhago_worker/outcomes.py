@@ -227,7 +227,7 @@ def bind_rows(recipients, kind, writer, skip_duplicate_ids=False):
     for group in grouped.values():
         ref=group[0]['source_ref']; title, mapping=schema(writer,ref,kind); width=max(mapping.values())+1
         ranges=[a1(title,f'A{r["source_ref"]["row"]}:{get_column_letter(width)}{r["source_ref"]["row"]}') for r in group]
-        current=writer.values(ref['spreadsheet_id'],ranges)
+        current=writer.values(ref['spreadsheet_id'],ranges,serial_dates=True)
         headers=writer.values(ref['spreadsheet_id'],[a1(title,f'A1:{get_column_letter(width)}1')])[0][0]
         indices=field_indices(headers,{'source':ref['source'],'calling_type':kind})
         updates=[]
@@ -339,7 +339,7 @@ def write_attempts(writer, recipient, kind, calls):
     if len(matches)!=1:
         raise ValueError('Source row ID was removed or duplicated; result held without changing any row.')
     number=matches[0]
-    current=writer.values(ref['spreadsheet_id'],[a1(title,f'A{number}:{get_column_letter(width)}{number}'),a1(title,f'A1:{get_column_letter(width)}1')])
+    current=writer.values(ref['spreadsheet_id'],[a1(title,f'A{number}:{get_column_letter(width)}{number}'),a1(title,f'A1:{get_column_letter(width)}1')],serial_dates=True)
     row=current[0][0] if current[0] else [];headers=current[1][0]
     if any(col>=len(headers) or headers[col]!=label for label,col in mapping.items() if label in columns(kind,limit)):
         raise ValueError('Result columns moved during sync; updates held for a fresh source read.')

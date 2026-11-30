@@ -20,7 +20,7 @@ class MemorySheet:
         self.writes=[]
     def metadata(self,_):
         return {'sheets':[{'properties':{'sheetId':0,'title':'Data','gridProperties':{'rowCount':len(self.grid),'columnCount':len(self.headers)}}}]}
-    def values(self,_,ranges):
+    def values(self,_,ranges,*,serial_dates=False):
         result=[]
         for range_ in ranges:
             c1,r1,c2,r2=range_boundaries(range_.split('!')[-1]);rows=[]
