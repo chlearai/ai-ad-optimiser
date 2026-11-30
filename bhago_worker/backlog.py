@@ -31,9 +31,10 @@ def eligible(recipients, today, states, moment=None, lead_callbacks=False, phone
                 continue
         row=dict(recipient)
         if phone_history is not None:
-            from outcomes import merge_calls, lead_has_connected
+            from outcomes import merge_calls, lead_has_connected, lead_is_unconnected
             known=merge_calls(phone_history.get(recipient['phone'],[]),(prior or {}).get('calls',[]))
             if lead_has_connected(known) or len(known)>=2:continue
+            if known and not lead_is_unconnected(known):continue
             if known:row['prior_calls']=known
         if callback:row['_callback_due']=callback['due_at']
         row['_carryover']=bool(prior and prior.get('closed_campaign') and prior.get('state')=='pending')
@@ -77,7 +78,7 @@ def lead_unresolved_phones(except_run=None):
 def validate_lead_job(job, history=None, unresolved=None):
     """Final fail-closed check before a production lead campaign can be submitted."""
     if job.get('type')!='lead' or job.get('test') or job.get('source') in ('test','test_lead','test_payment'):return
-    from outcomes import merge_calls, lead_has_connected, TERMINAL
+    from outcomes import merge_calls, lead_has_connected, lead_is_unconnected, TERMINAL
     from insightdesk_bridge import IST
     if history is None:history=known_lead_phone_history()
     if unresolved is None:unresolved=lead_unresolved_phones(job['runId'])
@@ -91,6 +92,7 @@ def validate_lead_job(job, history=None, unresolved=None):
         cs=merge_calls(normalized.get(p,[]),r.get('prior_calls',[]))
         if p in blocked:raise ValueError('Lead has an unresolved prior submission; no campaign was submitted.')
         if lead_has_connected(cs):raise ValueError('Previously connected lead excluded by phone history; no campaign was submitted.')
+        if cs and not lead_is_unconnected(cs):raise ValueError('Unconnected outcome is not confirmed; lead held for review, no campaign submitted.')
         if any(c.get('Status','').casefold() not in TERMINAL for c in cs):raise ValueError('Lead call history is not terminal; no campaign was submitted.')
         if len(cs)!=len(merge_calls(r.get('prior_calls',[]),[])):
             raise ValueError('Lead history changed after selection; no campaign was submitted.')

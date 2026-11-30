@@ -7,7 +7,7 @@ import outcomes
 
 class LeadRepeatSafetyTests(unittest.TestCase):
     def call(self,status='failed',duration='00:00',ident='a'):
-        return {'Session ID':ident,'Time':'2026-11-28 12:00:00','Status':status,'Duration':duration}
+        return {'Session ID':ident,'Time':'2026-11-28 12:00:00','Status':status,'Duration':duration,'End Reason':'No answer'}
     def job(self,prior=None):
         return {'runId':'current','type':'lead','source':'lead_batch','recipients':[
             {'phone':'+919999999999','name':'New name','sourceDate':'2026-11-28','prior_calls':prior or [],
@@ -36,6 +36,10 @@ class LeadRepeatSafetyTests(unittest.TestCase):
     def test_persistent_phone_key_ignores_row_identity(self):
         self.assertTrue(hasattr(outcomes,'lead_phone_key'))
         self.assertEqual(outcomes.lead_phone_key('+919999999999'),outcomes.lead_phone_key('9999999999'))
+    def test_unknown_or_technical_failure_is_not_proof_of_nonconnection(self):
+        for reason in ('','ASR Error','AI / Technical Error','Voicemail'):
+            c=dict(self.call(),**{'End Reason':reason})
+            with self.assertRaises(ValueError):self.check(self.job([c]),{'+919999999999':[c]})
     def test_unresolved_number_is_skipped_without_blocking_other_fresh_leads(self):
         a=self.job()['recipients'][0];a['sourceDate']='2026-11-28'
         b=dict(a,phone='+918888888888',source_ref=dict(a['source_ref'],row_id='other'))

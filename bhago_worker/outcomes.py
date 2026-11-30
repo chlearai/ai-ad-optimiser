@@ -17,7 +17,7 @@ EXTRA = {'lead':['Interest Level','Qualified For Followup'],
          'payment':['Payment Commitment','Promised Payment Date','Promised Amount']}
 EMPTY = {'', '-', 'null', 'none', 'unknown'}
 TERMINAL = {'ended','completed','failed','busy','no-answer','no_answer','unanswered','cancelled','canceled','not_connected','not connected'}
-CALL_FIELDS = {'Session ID','Campaign Name','Time','Status','Duration','Outcome','Call Summary',
+CALL_FIELDS = {'Session ID','Campaign Name','Time','Status','Duration','End Reason','Outcome','Call Summary',
                'Callback Time','Recording URL','Interest Level','qualified_for_followup',
                'call_disposition','payment_commitment_status','promised_payment_date','promised_amount','WhatsApp Delivery Status'}
 
@@ -37,6 +37,16 @@ def lead_has_connected(calls):
     # A connected status remains a connection even if duration telemetry is missing/zero.
     return any(c.get('Status','').casefold() in ('ended','completed') or
                result_values(c,'lead')['Duration (seconds)'] not in (0,'') for c in calls)
+
+
+def lead_is_unconnected(calls):
+    """Only explicit no-answer, busy or declined evidence may authorize a repeat."""
+    if not calls or lead_has_connected(calls):return False
+    statuses={'busy','no-answer','no_answer','unanswered','declined'}
+    reasons={'no answer','no_answer','unanswered','busy','declined','call declined','callee declined'}
+    return all(c.get('Status','').casefold() in statuses or
+               (c.get('Status','').casefold()=='failed' and
+                str(c.get('End Reason','')).strip().casefold() in reasons) for c in calls)
 
 
 def lead_phone_key(phone):
