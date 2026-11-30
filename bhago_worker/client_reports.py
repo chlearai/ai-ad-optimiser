@@ -43,10 +43,12 @@ def merge_history(existing,exported,jobs,kind,cutoff):
         merged[str(row[16])]={'Time':str(row[6]),'Campaign Name':row[1],'To Number':str(row[4]),'Duration':str(row[7]),'Status':row[8],
             'End Reason':row[10],'Call Summary':row[12],'Callback Time':row[13],'promised_payment_date':row[14],'promised_amount':row[15],
             'Session ID':str(row[16]),'Interest Level' if kind=='lead' else 'payment_commitment_status':row[11],
-            'Transcript':row[21] if kind=='payment' and len(row)>21 else ''}
+            'Transcript':row[21] if kind=='payment' and len(row)>21 else '',
+            'payment_declined_reason':row[22] if kind=='payment' and len(row)>22 else ''}
     for c in exported:
         previous=merged.get(c['Session ID'],{})
-        merged[c['Session ID']]=dict(c,Transcript=clean(c.get('Transcript')) or previous.get('Transcript',''))
+        merged[c['Session ID']]=dict(c,Transcript=clean(c.get('Transcript')) or previous.get('Transcript',''),
+            payment_declined_reason=clean(c.get('payment_declined_reason')) or previous.get('payment_declined_reason',''))
     return sorted([c for c in merged.values() if c['Campaign Name'] in jobs and jobs[c['Campaign Name']]['type']==kind and
                    c.get('Time','')[:10]<=cutoff and (c['Campaign Name'],phone(c['To Number'])) in lookup],key=lambda c:(c['Time'],c['Session ID'])),lookup
 
@@ -62,6 +64,7 @@ def model(calls,jobs,lookup,kind):
             history[-1][11]=facts['commitment'];history[-1][13]=facts['callback_time']
             history[-1][14]=facts['promised_date'];history[-1][15]=facts['promised_amount']
             history[-1].append(clean(c.get('Transcript')))
+            history[-1].append(clean(c.get('payment_declined_reason')))
         seen.add(p);seen_day.add((day,p))
         if ans:reached.add(p);reached_day.add((day,p))
     details=[];positives=[]
@@ -83,6 +86,7 @@ def model(calls,jobs,lookup,kind):
             facts=view(cs,r)
             action='Call back at the customer-requested date/time' if facts['commitment']=='Call back requested' else 'Verify payment against accounts' if facts['commitment']=='already paid' else 'Follow up on the confirmed payment commitment' if facts['commitment']=='Committed' else 'Review feedback before further follow-up'
             details.append([0,r['name'],p,r.get('value2',''),float(r['value3']) if r.get('value3') else '',facts['promised_date'],last(cs,'Call Summary') or 'No feedback captured',r.get('value1',''),serial(cs[0]['Time']),serial(c['Time']),len(cs),sum(answered(x) for x in cs),c['Status'],facts['commitment'],facts['promised_amount'],facts['callback_date'],facts['callback_time'],action,len({x['Campaign Name'] for x in cs}),facts['transcript']])
+            details[-1].append(last(cs,'payment_declined_reason'))
     daily=[];groups=collections.defaultdict(list)
     for c in calls:groups[(c['Time'][:10],c['Campaign Name'])].append(c)
     first_dates={name:min(c['Time'][:10] for c in calls if c['Campaign Name']==name) for _,name in groups}
@@ -125,6 +129,11 @@ def sync_book(writer,sid,kind,exported,jobs,cutoff):
     # Bound every read and retain formulas/manual client values.
     grids={t:writer.values(sid,[a1(t,f'A1:{letter(min(tabs[t]["gridProperties"]["columnCount"],26))}{min(tabs[t]["gridProperties"]["rowCount"],20000)}')])[0] for t in required}
     check_manual_columns(grids,kind)
+    if kind=='payment':
+        for title,index in [('Sheet1',23),('Call History',22)]:
+            header=grids[title][0] if grids.get(title) else []
+            if len(header)>index and clean(header[index]) not in ('','Payment declined reason'):
+                raise ValueError('Payment decline reason column moved; updates held to preserve existing data.')
     if not grids['Call History'] or grids['Call History'][0][16]!='Call ID':raise ValueError('Call History headers changed.')
     if not grids[detail] or grids[detail][0][1 if kind=='lead' else 2]!='Mobile':raise ValueError('Client report identity headers changed.')
     calls,lookup=merge_history(grids['Call History'],exported,jobs,kind,cutoff)
@@ -145,8 +154,10 @@ def sync_book(writer,sid,kind,exported,jobs,cutoff):
             updates.append({'range':a1(title,f'A{n}:{letter(width)}{n}'),'values':[row[:width]]})
             if new and defaults:updates.append({'range':a1(title,f'{letter(width+1)}{n}:{letter(width+len(defaults))}{n}'),'values':[defaults]})
         return matched
-    table('Call History',data['history'],lambda r:str(r[16]) if len(r)>16 else '',22 if kind=='payment' else 21)
-    if kind=='payment':updates.append({'range':a1('Call History','V1'),'values':[['Transcript']]})
+    table('Call History',data['history'],lambda r:str(r[16]) if len(r)>16 else '',23 if kind=='payment' else 21)
+    if kind=='payment':
+        updates.append({'range':a1('Call History','V1:W1'),'values':[['Transcript','Payment declined reason']]})
+        updates.append({'range':a1(detail,'X1'),'values':[['Payment declined reason']]})
     # Daily performance is an owned aggregate; dates are raw serials for stable keys.
     if data['daily']:updates.append({'range':a1('Daily Performance',f'A2:L{len(data["daily"])+1}'),'values':data['daily']})
     ends['Daily Performance']=len(data['daily'])+1
@@ -165,10 +176,13 @@ def sync_book(writer,sid,kind,exported,jobs,cutoff):
             updates.append({'range':a1('Lead Interested',f'N{n}:O{n}'),'values':[[groups[phone(row[4])][12],groups[phone(row[4])][13]]]})
     else:
         matched=table(detail,[r[:18] for r in data['details']],lambda r:(phone(r[2]),str(r[3]).strip()) if len(r)>3 else '',18,['Pending client review','','Not verified'])
-        extra={(phone(r[2]),r[3]):[r[18],r[19]] for r in data['details']}
+        extra={(phone(r[2]),r[3]):[r[18],r[19],r[20]] for r in data['details']}
         for n,row,new in matched:
             updates.append({'range':a1(detail,f'A{n}'),'values':[[n-1]]})
-            updates.append({'range':a1(detail,f'V{n}:W{n}'),'values':[extra[(phone(row[2]),row[3])]]})
+            values=extra[(phone(row[2]),row[3])]
+            existing=grids[detail][n-1] if n<=len(grids[detail]) else []
+            if not values[2] and len(existing)>23:values[2]=existing[23]
+            updates.append({'range':a1(detail,f'V{n}:X{n}'),'values':[values]})
     writer.write(sid,updates)
     # Read back identifiers and managed values before marking the report successful.
     for offset in range(0,len(updates),80):
@@ -196,7 +210,7 @@ def sync_book(writer,sid,kind,exported,jobs,cutoff):
     formulas=[{'range':a1('MIS',f'{letter(c+1)}{r+1}'),'values':[[v]]} for r,row in enumerate(mis) for c,v in enumerate(row) if isinstance(v,str) and v.startswith('=')]
     for i in range(0,len(formulas),200):writer.request('POST',sid,'/values:batchUpdate',json={'valueInputOption':'USER_ENTERED','data':formulas[i:i+200]})
     for title,n in ends.items():
-        props=tabs[title];sid_=props['sheetId'];w=(22 if kind=='payment' else 21) if title=='Call History' else 23 if kind=='payment' and title==detail else 20 if kind=='lead' and title==detail else 17 if title==detail else 15 if title=='Lead Interested' else 12
+        props=tabs[title];sid_=props['sheetId'];w=(23 if kind=='payment' else 21) if title=='Call History' else 24 if kind=='payment' and title==detail else 20 if kind=='lead' and title==detail else 17 if title==detail else 15 if title=='Lead Interested' else 12
         req += [{'setBasicFilter':{'filter':{'range':{'sheetId':sid_,'startRowIndex':0,'endRowIndex':n,'startColumnIndex':0,'endColumnIndex':w}}}}]
         if kind=='payment' and title in (detail,'Call History'):
             # Full multi-line transcripts stay in the cell; keep the client grid readable.

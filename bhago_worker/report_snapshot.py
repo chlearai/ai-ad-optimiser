@@ -8,7 +8,7 @@ FIELDS={'Time','Agent Name','Contact Name','From Number','To Number','Direction'
         'Duration','Status','End Reason','Sentiment','Lead Intent','Outcome','Next Action',
         'Callback Time','Call Summary','Recording URL','Session ID','Interest Level',
         'qualified_for_followup','payment_commitment_status','call_disposition',
-        'promised_payment_date','promised_amount'}
+        'promised_payment_date','promised_amount','payment_declined_reason'}
 
 
 def extract(text, day, campaigns):
