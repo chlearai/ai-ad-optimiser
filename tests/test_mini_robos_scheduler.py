@@ -1,4 +1,6 @@
 from datetime import datetime, timedelta, timezone
+import os
+import re
 import tempfile
 from pathlib import Path
 from queue import Queue
@@ -12,7 +14,7 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 
 from backend.db import database, models
-from backend.db.mini_robos_models import RoboAgent, RoboAgentVersion, RoboIncident, RoboRun
+from backend.db.mini_robos_models import RoboAgent, RoboAgentKey, RoboAgentVersion, RoboAudit, RoboIncident, RoboRun
 from backend.services import mini_robos
 
 
@@ -32,21 +34,120 @@ class SchedulerTests(unittest.TestCase):
         self.scheduler.add_job(lambda: None, "interval", id="tlg_lead_routing", minutes=12)
         self.scheduler.add_job(lambda: None, "cron", id="daily_mantri_mis_refresh", hour=6, minute=30)
         with self.sessions() as db:
-            db.add(models.Account(name="The Little Gym (TLG)", account_type=models.AccountType.META, external_id="fixture"))
+            db.add_all([
+                models.Account(name="The Little Gym (TLG)", account_type=models.AccountType.META, external_id="fixture"),
+                models.Account(name="Bhago Mobility", account_type=models.AccountType.META, external_id="bhago-fixture"),
+            ])
             db.commit()
             mini_robos.seed_agents(db, self.scheduler)
 
     def test_seed_is_idempotent_and_uses_actual_triggers(self):
         with self.sessions() as db:
             mini_robos.seed_agents(db, self.scheduler)
-            self.assertEqual(db.query(RoboAgent).count(), 12)
-            self.assertEqual(db.query(RoboAgentVersion).count(), 12)
+            self.assertEqual(db.query(RoboAgent).count(), 16)
+            self.assertEqual(db.query(RoboAgentVersion).count(), 16)
             self.assertEqual(db.query(RoboAgent).filter_by(slug="tlg-lead-routing").one().schedule,
                              {"kind": "interval", "minutes": 12})
             self.assertEqual(db.query(RoboAgent).filter_by(slug="mantri-mis-refresh").one().schedule["times"], ["06:30"])
             branches = db.query(RoboAgent).filter_by(runs_on="apps_script").all()
             self.assertEqual(len(branches), 4)
             self.assertTrue(all(row.schedule is None and row.account_id is not None for row in branches))
+
+    def test_eduinfra_seeds_use_only_a_unique_existing_account(self):
+        names = {
+            "eduinfra-specifiers": "EduInfra Nisha \u2014 Specifiers",
+            "eduinfra-demand-creators": "EduInfra Nisha \u2014 Demand Creators",
+            "eduinfra-commercial": "EduInfra Nisha \u2014 Commercial Participants",
+            "eduinfra-inbound": "EduInfra inbound agent",
+        }
+        with self.sessions() as db:
+            agents = db.query(RoboAgent).filter(RoboAgent.slug.in_(names))
+            self.assertEqual({agent.slug: agent.name for agent in agents}, names)
+            self.assertTrue(all(agent.account_id is None for agent in agents))
+            self.assertEqual(db.query(models.Account).count(), 2)
+            account = models.Account(name="CHLEAR EDU Infra Expand", account_type=models.AccountType.META, external_id="edu-fixture")
+            db.add(account)
+            db.commit()
+            mini_robos.seed_agents(db, self.scheduler)
+            mini_robos.seed_agents(db, self.scheduler)
+            self.assertEqual(agents.count(), 4)
+            for agent in agents:
+                self.assertEqual(agent.account_id, account.id)
+                self.assertEqual((agent.type, agent.runs_on, agent.status), ("calling", "samvaad", "no_signal"))
+                self.assertEqual(agent.source_url, "https://samvaad.sakhaa.ai/dashboard")
+                self.assertIsNone(agent.job_ref)
+                self.assertIsNone(agent.schedule)
+                version = db.query(RoboAgentVersion).filter_by(agent_id=agent.id).one()
+                self.assertEqual((version.version, version.status, version.author, version.prompt), (1, "published", "system", ""))
+                if agent.slug == "eduinfra-inbound":
+                    self.assertEqual(version.rules[-1], "Handles incoming calls; script not yet recorded")
+                    self.assertEqual(len(version.rules), 2)
+                    self.assertFalse(re.search(r"\d{4,}", " ".join(version.rules)))
+                else:
+                    self.assertEqual(len(version.rules), 6)
+                    self.assertEqual(re.findall(r"\d{4,}", " ".join(version.rules)), ["0800"])
+
+            db.add(models.Account(name="Second eduinfra account", account_type=models.AccountType.META, external_id="ambiguous"))
+            db.commit()
+            mini_robos.seed_agents(db, self.scheduler)
+            self.assertTrue(all(agent.account_id is None for agent in agents))
+            self.assertEqual(db.query(models.Account).count(), 4)
+
+    def test_bhago_calling_seeds_are_idempotent(self):
+        expected = {
+            "bhago-calling": ("Bhago payment-reminder calls", "Run payment-reminder calls for the Bhago calling campaign."),
+            "bhago-lead-calls": ("Bhago Lead-Calls", "Run AI calls to new Bhago leads through the Samvaad Lead-Calls campaign."),
+            "bhago-i-ride-calls": ("Bhago I-Ride-Calls", "Run AI calls for the Bhago I-Ride campaign through Samvaad."),
+        }
+        with self.sessions() as db:
+            mini_robos.seed_agents(db, self.scheduler)
+            account = db.query(models.Account).filter_by(name="Bhago Mobility").one()
+            agents = db.query(RoboAgent).filter_by(account_id=account.id).all()
+            self.assertCountEqual([agent.slug for agent in agents], expected.keys())
+            for agent in agents:
+                name, rule = expected[agent.slug]
+                self.assertEqual((agent.name, agent.type, agent.runs_on), (name, "calling", "samvaad"))
+                self.assertIsNone(agent.schedule)
+                self.assertIsNone(agent.job_ref)
+                version = db.query(RoboAgentVersion).filter_by(agent_id=agent.id).one()
+                self.assertEqual((version.version, version.status, version.rules), (1, "published", [rule]))
+
+    def test_seed_removes_adguard_agents_and_history_but_leaves_jobs_running(self):
+        removed = {
+            "adguard-meta-poll": "adguard_meta_leads_poll",
+            "adguard-conversion-dispatcher": "adguard_conversion_dispatcher",
+        }
+        jobs = {ref: self.scheduler.add_job(lambda: None, "interval", id=ref, minutes=1)
+                for ref in removed.values()}
+        children = (RoboAgentVersion, RoboRun, RoboIncident, RoboAgentKey, RoboAudit)
+        with self.sessions() as db:
+            self.assertEqual(db.scalar(text("PRAGMA foreign_keys")), 0)
+            for index, (slug, job_ref) in enumerate(removed.items()):
+                agent = RoboAgent(slug=slug, name=slug, type="data_sync", runs_on="ops_app_job", job_ref=job_ref)
+                db.add(agent)
+                db.flush()
+                agent_id = agent.id
+                db.add_all([
+                    RoboAgentVersion(agent_id=agent_id, version=1, status="published", author="system"),
+                    RoboRun(id=slug, agent_id=agent_id, started_at=NOW, status="failed"),
+                    RoboIncident(agent_id=agent_id, kind="failed"),
+                    RoboAgentKey(agent_id=agent_id, key_hash=str(index) * 64),
+                    RoboAudit(agent_id=agent_id, who="system", action="run_now"),
+                ])
+            db.commit()
+            agent_ids = db.query(RoboAgent.id).filter(RoboAgent.slug.in_(removed)).all()
+            mini_robos.seed_agents(db, self.scheduler)
+            mini_robos.seed_agents(db, self.scheduler)
+            self.assertEqual(db.query(RoboAgent).filter(RoboAgent.slug.in_(removed)).count(), 0)
+            self.assertEqual(db.query(RoboAgentVersion).count(), 16)
+            for model in children:
+                self.assertEqual(db.query(model).filter(model.agent_id.in_([row.id for row in agent_ids])).count(), 0)
+
+        for job_ref, job in jobs.items():
+            self.assertIs(self.scheduler.get_job(job_ref), job)
+            mini_robos.record_event((job_ref, EVENT_JOB_EXECUTED, (NOW,), 2, NOW))
+        with self.sessions() as db:
+            self.assertEqual(db.query(RoboRun).count(), 0)
 
     def test_listener_never_calls_a_slow_or_failing_database(self):
         blocked = Event()
@@ -153,6 +254,57 @@ class SchedulerTests(unittest.TestCase):
         mini_robos.watchdog()
         with self.sessions() as db:
             self.assertIsNotNone(db.query(RoboIncident).filter_by(kind="stale").one().closed_at)
+
+    def test_watchdog_alerts_once_and_summary_requires_recipients(self):
+        from backend.db.mini_robos_models import RoboAlert
+
+        with self.sessions() as db:
+            agent = db.query(RoboAgent).filter_by(slug="tlg-lead-routing").one()
+            agent.alert_recipients = ["15550100000"]
+            db.add(RoboRun(id="stale-alert", agent_id=agent.id, status="succeeded",
+                           started_at=NOW - timedelta(minutes=40), finished_at=NOW - timedelta(minutes=39)))
+            db.commit()
+            agent_id = agent.id
+        mini_robos.watchdog()
+        mini_robos.watchdog()
+        with self.sessions() as db:
+            rows = db.query(RoboAlert).all()
+            self.assertEqual([row.kind for row in rows], ["opened"])
+            self.assertIn("TLG lead routing", rows[0].text)
+            db.add(RoboRun(id="good-alert", agent_id=agent_id, status="succeeded", started_at=NOW, finished_at=NOW))
+            db.commit()
+        mini_robos.watchdog()
+        mini_robos.watchdog()
+        with patch.dict(os.environ, {"MINI_ROBOS_SUMMARY_TO": ""}):
+            mini_robos.queue_daily_summary()
+        with self.sessions() as db:
+            self.assertEqual([row.kind for row in db.query(RoboAlert).order_by(RoboAlert.id)], ["opened", "recovered"])
+        with patch.dict(os.environ, {"MINI_ROBOS_SUMMARY_TO": "15550100000"}):
+            mini_robos.queue_daily_summary()
+            mini_robos.queue_daily_summary()
+        with self.sessions() as db:
+            self.assertEqual(db.query(RoboAlert).filter_by(kind="summary").count(), 1)
+            agent = db.get(RoboAgent, agent_id)
+            agent.alert_recipients = []
+            db.query(RoboRun).filter_by(id="good-alert").delete()
+            db.commit()
+        mini_robos.watchdog()
+        with self.sessions() as db:
+            self.assertEqual(db.query(RoboAlert).count(), 3)
+
+    def test_alert_migration_upgrades_existing_robo_agents(self):
+        from sqlalchemy import inspect
+        from backend.db.mini_robos_models import RoboAlert
+        from backend.migrations.add_mini_robos_schema import run_migration
+
+        RoboAlert.__table__.drop(self.engine)
+        with self.engine.begin() as connection:
+            connection.execute(text("ALTER TABLE robo_agents DROP COLUMN alert_recipients"))
+        run_migration(self.engine)
+        run_migration(self.engine)
+        self.assertTrue(inspect(self.engine).has_table("robo_alerts"))
+        with self.sessions() as db:
+            self.assertIsNone(db.query(RoboAgent).filter_by(slug="tlg-lead-routing").one().alert_recipients)
 
     def test_reporting_migration_failure_preserves_user_queries(self):
         def begin(connection):
