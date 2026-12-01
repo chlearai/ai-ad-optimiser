@@ -38,14 +38,17 @@ EDUINFRA_OUTBOUND_RULES = (
     "Speaks first: 'Hello, am I speaking with {{CONTACT_NAME}}?' then waits for a reply",
     "Data: EduInfra Expand CRM leads, deduplicated, excluding do-not-call, opt-outs and previous batches",
 )
-BHAGO_PREVIOUS_NAMES = {
+PREVIOUS_SEED_NAMES = {
     "bhago-calling": "Bhago payment-reminder calls",
     "bhago-lead-calls": "Bhago Lead-Calls",
     "bhago-i-ride-calls": "Bhago I-Ride-Calls",
+    "saburi-ply-mis": "Saburi Ply MIS (WhatsApp)",
 }
 SEEDS = (
-    ("saburi-ply-mis", "Saburi Ply MIS (WhatsApp)", "whatsapp_report", "whatsapp_cloud", "Saburi Plywood", None,
+    ("saburi-ply-mis", "Saburi Ply MIS - WA", "whatsapp_report", "whatsapp_cloud", "Saburi Plywood", None,
      "Send the Saburi Ply MIS to WhatsApp at 09:15, 13:15 and 17:15 IST."),
+    ("saburi-fb-insta", "Saburi FB and Insta Robo", "data_sync", "external_worker", "Saburi Plywood", None,
+     "Track Facebook and Instagram lead processing for Saburi Plywood."),
     ("mantri-mis-refresh", "Mantri MIS refresh", "data_sync", "ops_app_job", "Mantri Developers", "daily_mantri_mis_refresh",
      "Refresh the Serenity project’s daily Meta and Google MIS snapshots through yesterday."),
     ("tlg-lead-routing", "TLG lead routing", "lead_routing", "ops_app_job", "The Little Gym (TLG)", "tlg_lead_routing",
@@ -162,7 +165,7 @@ def seed_agents(db, scheduler):
             db.add(RoboAgentVersion(agent_id=agent.id, version=1, rules=rules,
                                     status="published", author="system", published_at=utcnow()))
         else:
-            if agent.name == BHAGO_PREVIOUS_NAMES.get(slug):
+            if agent.name == PREVIOUS_SEED_NAMES.get(slug):
                 agent.name = name
             if is_eduinfra or (agent.account_id is None and account is not None):
                 agent.account_id = account
