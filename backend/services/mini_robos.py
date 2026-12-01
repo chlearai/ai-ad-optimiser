@@ -38,9 +38,17 @@ EDUINFRA_OUTBOUND_RULES = (
     "Speaks first: 'Hello, am I speaking with {{CONTACT_NAME}}?' then waits for a reply",
     "Data: EduInfra Expand CRM leads, deduplicated, excluding do-not-call, opt-outs and previous batches",
 )
+PREVIOUS_SEED_NAMES = {
+    "bhago-calling": "Bhago payment-reminder calls",
+    "bhago-lead-calls": "Bhago Lead-Calls",
+    "bhago-i-ride-calls": "Bhago I-Ride-Calls",
+    "saburi-ply-mis": "Saburi Ply MIS (WhatsApp)",
+}
 SEEDS = (
-    ("saburi-ply-mis", "Saburi Ply MIS (WhatsApp)", "whatsapp_report", "whatsapp_cloud", "Saburi Plywood", None,
+    ("saburi-ply-mis", "Saburi Ply MIS - WA", "whatsapp_report", "whatsapp_cloud", "Saburi Plywood", None,
      "Send the Saburi Ply MIS to WhatsApp at 09:15, 13:15 and 17:15 IST."),
+    ("saburi-fb-insta", "Saburi FB and Insta Robo", "data_sync", "external_worker", "Saburi Plywood", None,
+     "Track Facebook and Instagram lead processing for Saburi Plywood."),
     ("mantri-mis-refresh", "Mantri MIS refresh", "data_sync", "ops_app_job", "Mantri Developers", "daily_mantri_mis_refresh",
      "Refresh the Serenity project’s daily Meta and Google MIS snapshots through yesterday."),
     ("tlg-lead-routing", "TLG lead routing", "lead_routing", "ops_app_job", "The Little Gym (TLG)", "tlg_lead_routing",
@@ -49,12 +57,20 @@ SEEDS = (
      "Poll Meta lead forms, deduplicate leads in the ledger and append new leads to Google Sheets."),
     ("sakha-reporting-sync", "Sakha reporting sync", "data_sync", "ops_app_job", None, "sakha_reporting_sync",
      "Refresh each Sakha company’s reporting mirror in its configured sample or live mode."),
-    ("bhago-calling", "Bhago payment-reminder calls", "calling", "samvaad", "Bhago Mobility", None,
+    ("bhago-calling", "Bhago · Payments · Calls", "calling", "samvaad", "Bhago Mobility", None,
      "Run payment-reminder calls for the Bhago calling campaign."),
-    ("bhago-lead-calls", "Bhago Lead-Calls", "calling", "samvaad", "Bhago Mobility", None,
+    ("bhago-lead-calls", "Bhago · Leads · Calls", "calling", "samvaad", "Bhago Mobility", None,
      "Run AI calls to new Bhago leads through the Samvaad Lead-Calls campaign."),
-    ("bhago-i-ride-calls", "Bhago I-Ride-Calls", "calling", "samvaad", "Bhago Mobility", None,
+    ("bhago-i-ride-calls", "Bhago · I-Ride · Calls", "calling", "samvaad", "Bhago Mobility", None,
      "Run AI calls for the Bhago I-Ride campaign through Samvaad."),
+    ("bhago-i-ride-sheet", "Bhago · I-Ride · Sheet Update", "data_sync", "external_worker", "Bhago Mobility", None,
+     "Update the Bhago I-Ride results sheet with Samvaad call outcomes."),
+    ("bhago-lead-sheet", "Bhago · Leads · Sheet Update", "data_sync", "external_worker", "Bhago Mobility", None,
+     "Update the Bhago lead results sheet with Samvaad call outcomes."),
+    ("bhago-payment-sheet", "Bhago · Payments · Sheet Update", "data_sync", "external_worker", "Bhago Mobility", None,
+     "Update the Bhago payment-reminder results sheet with Samvaad call outcomes."),
+    ("bhago-mis-whatsapp", "Bhago · MIS · WhatsApp Publish", "whatsapp_report", "whatsapp_cloud", "Bhago Mobility", None,
+     "Publish one combined MIS report to the designated Bhago WhatsApp group after the three results sheets refresh."),
     ("eduinfra-specifiers", "EduInfra Nisha — Specifiers", "calling", "samvaad", "EduInfra", None,
      "Outreach to architects, designers, engineers, consultants, and campus planning or design specialists. "
      "Confirm practice and project experience, discuss curated meetings and partner participation, and route follow-up to the curation team."),
@@ -149,6 +165,8 @@ def seed_agents(db, scheduler):
             db.add(RoboAgentVersion(agent_id=agent.id, version=1, rules=rules,
                                     status="published", author="system", published_at=utcnow()))
         else:
+            if agent.name == PREVIOUS_SEED_NAMES.get(slug):
+                agent.name = name
             if is_eduinfra or (agent.account_id is None and account is not None):
                 agent.account_id = account
             if ref:

@@ -5,11 +5,27 @@ const vm = require('node:vm');
 
 const html = fs.readFileSync(path.join(__dirname, '../frontend/mini_robos.html'), 'utf8');
 const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1];
+const nodes = new Map();
+function element() {
+    return {
+        children: [], attributes: {}, hidden: false,
+        append(...children) { this.children.push(...children); },
+        replaceChildren(...children) { this.children = children; },
+        setAttribute(name, value) { this.attributes[name] = value; },
+        getAttribute(name) { return this.attributes[name]; },
+        addEventListener(name, callback) { this[name] = callback; },
+        set id(value) { this.elementId = value; nodes.set(value, this); },
+        get id() { return this.elementId; },
+        querySelectorAll() { return this.children.map(group => group.children[0]); },
+    };
+}
+nodes.set('statuses', element());
 const context = vm.createContext({
-    document: { getElementById() {} },
+    document: { getElementById: id => nodes.get(id), createElement: element, createTextNode: text => text },
     location: { pathname: '/mini-robos', hash: '' },
+    localStorage: { getItem: () => '[]', setItem() {} },
 });
-const frontend = new vm.Script(script.slice(0, script.indexOf('function renderList()')));
+const frontend = new vm.Script(script.slice(0, script.indexOf('function home()')));
 frontend.runInContext(context);
 assert.equal(typeof context.groupAgents, 'function', 'The Mini Robos list groups agents by account');
 
@@ -27,4 +43,35 @@ assert.deepEqual(Array.from(groups[1].rows, row => row.slug), ['zulu-missed', 'z
 assert.equal(groups[1].summary, '2 robos · 1 on track · 1 missed');
 assert.equal(groups[2].summary, '1 robo · 1 on track');
 assert.equal(context.groupAgents([]).length, 0);
-console.log('Mini Robos grouping, problem-first order, and summaries passed.');
+const special = context.groupAgents([
+    {account_id: null, slug: 'unassigned', status: 'on_track'},
+    {account_id: 5, client: 'The Little Gym (TLG)', slug: 'tlg-lead-routing', status: 'on_track'},
+    {account_id: null, slug: 'tlg-whitefield-script', status: 'on_track'},
+    {account_id: null, slug: 'sakha-reporting-sync', status: 'on_track'},
+]);
+assert.deepEqual(Array.from(special, group => [group.name, group.rows.length]),
+    [['Sakha', 1], ['TLG', 2], ['Other (admin only)', 1]]);
+
+vm.runInContext(`
+    agents = [{account_id: 1, client: 'Alpha', name: 'First robo', slug: 'first', status: 'on_track', slots: []}];
+    listing = el('div');
+    listing.id = 'test-list';
+    filters = Object.fromEntries(['search', 'client', 'type', 'source'].map(key => [key, {value: ''}]));
+    renderList();
+`, context);
+const group = () => nodes.get('test-list').children[0];
+const expanded = () => group().children[0].getAttribute('aria-expanded');
+assert.equal(expanded(), 'false', 'A fresh page ignores the old expanded preference');
+assert.equal(group().children[1].hidden, true);
+group().children[0].click();
+context.renderList();
+assert.equal(expanded(), 'true', 'A refresh of the list keeps the current page state');
+context.setAllAccounts(false);
+assert.equal(expanded(), 'false');
+vm.runInContext("filters.search.value = 'first'; renderList()", context);
+assert.equal(expanded(), 'true');
+vm.runInContext("filters.search.value = ''; renderList()", context);
+assert.equal(expanded(), 'false');
+context.setAllAccounts(true);
+assert.equal(expanded(), 'true');
+console.log('Mini Robos grouping, summaries, collapsed default, search, and toggles passed.');
