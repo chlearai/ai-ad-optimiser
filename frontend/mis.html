@@ -2645,14 +2645,16 @@
     function isSaburi(account) {
         return account && (account.name || '').trim().toLowerCase() === 'saburi plywood';
     }
-    const saburiSheetSources = [['leads', 'Saburi Lead Sheet']];
+    const saburiSheetSources = [
+        ['leads', 'Saburi Lead Sheet'],
+        ['facebook_instagram', 'Saburi Facebook and Insta Lead']
+    ];
     let saburiRenderVersion = 0;
     async function renderSaburiReport(account) {
         const accountId = account.id, version = ++saburiRenderVersion;
         $('reportContent').innerHTML = `<div id="saburiSheetsWorkspace" class="card">
-            <div class="card-header"><div><h2 style="margin:0">Saburi Lead Sheet</h2><p style="margin:8px 0 0;color:var(--color-text-secondary)">Save the Google Sheet shared with your clients.</p></div></div>
             ${saburiSheetSources.map(([key,label]) => `<section class="cc-sheet-card" aria-labelledby="saburiHeading_${key}">
-                <h3 id="saburiHeading_${key}" class="hidden">${label}</h3>
+                <div class="card-header"><div><h2 id="saburiHeading_${key}" style="margin:0">${label}</h2><p style="margin:8px 0 0;color:var(--color-text-secondary)">Save the Google Sheet shared with your clients.</p></div></div>
                 <label for="saburiUrl_${key}">Google Sheet link</label>
                 <div class="cc-sheet-row"><input type="url" id="saburiUrl_${key}" maxlength="2048" placeholder="https://docs.google.com/spreadsheets/d/..." disabled oninput="saburiSheetChanged('${key}')"><button type="button" id="saburiSave_${key}" class="btn btn-secondary" disabled onclick="saveSaburiSheet('${key}')">Save</button></div>
                 <div class="cc-sheet-meta"><p id="saburiStatus_${key}" role="status">Loading saved link…</p><a id="saburiOpen_${key}" target="_blank" rel="noopener noreferrer" hidden>Open sheet &#8599;</a></div>
@@ -2660,10 +2662,11 @@
             <button id="saburiRetryLoad" type="button" class="btn btn-secondary" hidden onclick="renderSaburiReport(allAccounts.find(a=>a.id===selectedAccountId))">Retry loading links</button>
         </div>`;
         try {
-            const data = await api('GET', `/saburi/${accountId}/sheet`);
+            const links = await Promise.all(saburiSheetSources.map(([key]) =>
+                api('GET', `/saburi/${accountId}/sheet?source=${key}`)));
             if (!saburiSheetCurrent(accountId, version)) return;
-            saburiSheetSources.forEach(([key]) => {
-                const url = data.url || '';
+            saburiSheetSources.forEach(([key], index) => {
+                const url = links[index].url || '';
                 $('saburiUrl_' + key).value = url;
                 $('saburiUrl_' + key).disabled = false;
                 $('saburiSave_' + key).disabled = false;
@@ -2700,7 +2703,7 @@
         const input = $('saburiUrl_' + source), button = $('saburiSave_' + source);
         input.disabled = true; button.disabled = true; button.textContent = 'Saving…';
         try {
-            const data = await api('PUT', `/saburi/${accountId}/sheet`, {url:input.value.trim()});
+            const data = await api('PUT', `/saburi/${accountId}/sheet?source=${source}`, {url:input.value.trim()});
             if (!saburiSheetCurrent(accountId, version)) return;
             input.value = data.url;
             $('saburiStatus_' + source).textContent = data.url ? 'Saved' : 'No sheet saved yet';
