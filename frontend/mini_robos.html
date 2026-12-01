@@ -210,12 +210,7 @@
         let selectedStatus = '';
         let listing;
         let filters;
-        const collapsedAccounts = new Set();
-        const accountStorageKey = 'mini-robos-collapsed-accounts';
-        try {
-            const savedAccounts = JSON.parse(localStorage.getItem(accountStorageKey));
-            if (Array.isArray(savedAccounts)) savedAccounts.forEach(key => collapsedAccounts.add(key));
-        } catch {}
+        const expandedAccounts = new Set();
 
         function el(tag, value, className) {
             const node = document.createElement(tag);
@@ -354,19 +349,14 @@
                 || Number(b.problem) - Number(a.problem) || a.name.localeCompare(b.name));
         }
 
-        function saveAccountState() {
-            try { localStorage.setItem(accountStorageKey, JSON.stringify([...collapsedAccounts])); } catch {}
-        }
-
         function showAccountRows(toggle, expanded) {
             toggle.setAttribute('aria-expanded', String(expanded));
             byId(toggle.getAttribute('aria-controls')).hidden = !expanded;
         }
 
         function setAllAccounts(expanded) {
-            collapsedAccounts.clear();
-            if (!expanded) for (const row of agents) collapsedAccounts.add(String(row.account_id ?? 'other'));
-            saveAccountState();
+            expandedAccounts.clear();
+            if (expanded) for (const row of agents) expandedAccounts.add(String(row.account_id ?? 'other'));
             for (const toggle of listing.querySelectorAll('.account-toggle')) showAccountRows(toggle, expanded);
         }
 
@@ -409,14 +399,13 @@
                 const chevron = el('span', '›', 'account-chevron');
                 chevron.setAttribute('aria-hidden', 'true');
                 toggle.append(chevron, el('strong', account.name), el('span', account.summary, 'muted'));
-                const expanded = Boolean(query) || !collapsedAccounts.has(account.key);
+                const expanded = Boolean(query) || expandedAccounts.has(account.key);
                 toggle.setAttribute('aria-expanded', String(expanded));
                 panel.hidden = !expanded;
                 toggle.addEventListener('click', () => {
                     const expanded = toggle.getAttribute('aria-expanded') !== 'true';
-                    if (expanded) collapsedAccounts.delete(account.key);
-                    else collapsedAccounts.add(account.key);
-                    saveAccountState();
+                    if (expanded) expandedAccounts.add(account.key);
+                    else expandedAccounts.delete(account.key);
                     showAccountRows(toggle, expanded);
                 });
                 return group('stack compact', toggle, panel);
@@ -443,6 +432,12 @@
                 button('Expand all', () => setAllAccounts(true)),
                 button('Collapse all', () => setAllAccounts(false)));
             content.replaceChildren(status, controls, groupControls, listing);
+            window.addEventListener('pageshow', event => {
+                if (!event.persisted) return;
+                expandedAccounts.clear();
+                filters.search.value = '';
+                renderList();
+            });
             async function refresh() {
                 try {
                     ({ agents } = await api('/agents'));
