@@ -44,8 +44,8 @@ class SchedulerTests(unittest.TestCase):
     def test_seed_is_idempotent_and_uses_actual_triggers(self):
         with self.sessions() as db:
             mini_robos.seed_agents(db, self.scheduler)
-            self.assertEqual(db.query(RoboAgent).count(), 16)
-            self.assertEqual(db.query(RoboAgentVersion).count(), 16)
+            self.assertEqual(db.query(RoboAgent).count(), 20)
+            self.assertEqual(db.query(RoboAgentVersion).count(), 20)
             self.assertEqual(db.query(RoboAgent).filter_by(slug="tlg-lead-routing").one().schedule,
                              {"kind": "interval", "minutes": 12})
             self.assertEqual(db.query(RoboAgent).filter_by(slug="mantri-mis-refresh").one().schedule["times"], ["06:30"])
@@ -93,24 +93,47 @@ class SchedulerTests(unittest.TestCase):
             self.assertTrue(all(agent.account_id is None for agent in agents))
             self.assertEqual(db.query(models.Account).count(), 4)
 
-    def test_bhago_calling_seeds_are_idempotent(self):
+    def test_bhago_seeds_add_reporting_and_rename_existing_defaults(self):
         expected = {
-            "bhago-calling": ("Bhago payment-reminder calls", "Run payment-reminder calls for the Bhago calling campaign."),
-            "bhago-lead-calls": ("Bhago Lead-Calls", "Run AI calls to new Bhago leads through the Samvaad Lead-Calls campaign."),
-            "bhago-i-ride-calls": ("Bhago I-Ride-Calls", "Run AI calls for the Bhago I-Ride campaign through Samvaad."),
+            "bhago-calling": ("Bhago · Payments · Calls", "calling", "samvaad"),
+            "bhago-lead-calls": ("Bhago · Leads · Calls", "calling", "samvaad"),
+            "bhago-i-ride-calls": ("Bhago · I-Ride · Calls", "calling", "samvaad"),
+            "bhago-i-ride-sheet": ("Bhago · I-Ride · Sheet Update", "data_sync", "external_worker"),
+            "bhago-lead-sheet": ("Bhago · Leads · Sheet Update", "data_sync", "external_worker"),
+            "bhago-payment-sheet": ("Bhago · Payments · Sheet Update", "data_sync", "external_worker"),
+            "bhago-mis-whatsapp": ("Bhago · MIS · WhatsApp Publish", "whatsapp_report", "whatsapp_cloud"),
+        }
+        previous = {
+            "bhago-calling": "Bhago payment-reminder calls",
+            "bhago-lead-calls": "Bhago Lead-Calls",
+            "bhago-i-ride-calls": "Bhago I-Ride-Calls",
         }
         with self.sessions() as db:
-            mini_robos.seed_agents(db, self.scheduler)
             account = db.query(models.Account).filter_by(name="Bhago Mobility").one()
+            old_ids = {}
+            for slug, name in previous.items():
+                agent = db.query(RoboAgent).filter_by(slug=slug).one()
+                agent.name = name
+                old_ids[slug] = agent.id
+            db.commit()
+            mini_robos.seed_agents(db, self.scheduler)
+            mini_robos.seed_agents(db, self.scheduler)
             agents = db.query(RoboAgent).filter_by(account_id=account.id).all()
             self.assertCountEqual([agent.slug for agent in agents], expected.keys())
             for agent in agents:
-                name, rule = expected[agent.slug]
-                self.assertEqual((agent.name, agent.type, agent.runs_on), (name, "calling", "samvaad"))
+                self.assertEqual((agent.name, agent.type, agent.runs_on), expected[agent.slug])
+                if agent.slug in old_ids:
+                    self.assertEqual(agent.id, old_ids[agent.slug])
                 self.assertIsNone(agent.schedule)
                 self.assertIsNone(agent.job_ref)
                 version = db.query(RoboAgentVersion).filter_by(agent_id=agent.id).one()
-                self.assertEqual((version.version, version.status, version.rules), (1, "published", [rule]))
+                self.assertEqual((version.version, version.status), (1, "published"))
+                self.assertTrue(version.rules)
+            agent = db.get(RoboAgent, old_ids["bhago-i-ride-calls"])
+            agent.name = "Custom I-Ride name"
+            db.commit()
+            mini_robos.seed_agents(db, self.scheduler)
+            self.assertEqual(agent.name, "Custom I-Ride name")
 
     def test_seed_removes_adguard_agents_and_history_but_leaves_jobs_running(self):
         removed = {
@@ -139,7 +162,7 @@ class SchedulerTests(unittest.TestCase):
             mini_robos.seed_agents(db, self.scheduler)
             mini_robos.seed_agents(db, self.scheduler)
             self.assertEqual(db.query(RoboAgent).filter(RoboAgent.slug.in_(removed)).count(), 0)
-            self.assertEqual(db.query(RoboAgentVersion).count(), 16)
+            self.assertEqual(db.query(RoboAgentVersion).count(), 20)
             for model in children:
                 self.assertEqual(db.query(model).filter(model.agent_id.in_([row.id for row in agent_ids])).count(), 0)
 
