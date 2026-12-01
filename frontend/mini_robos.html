@@ -132,6 +132,9 @@
         .panel, .agent-row { border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg-card); min-width: 0; padding: .875rem; }
         .agent-row { display: grid; grid-template-columns: minmax(13rem, 1.1fr) minmax(11rem, 1fr) minmax(10rem, .8fr) minmax(11rem, .8fr); gap: .75rem; }
         .agent-row > div { min-width: 0; overflow-wrap: anywhere; }
+        .account-toggle { display: flex; align-items: center; flex-wrap: wrap; gap: .625rem; width: 100%; text-align: left; }
+        .account-chevron { font-size: 1.25em; line-height: 1; }
+        .account-toggle[aria-expanded="true"] .account-chevron { transform: rotate(90deg); }
         .label { display: block; color: var(--color-text-secondary); font-size: .8125rem; }
         button, input, select, textarea { font: inherit; color: inherit; background: var(--color-bg-input); border: 1px solid var(--color-border-input); border-radius: var(--radius-sm); padding: .375rem .625rem; max-width: 100%; }
         textarea { width: 100%; resize: vertical; }
@@ -207,6 +210,12 @@
         let selectedStatus = '';
         let listing;
         let filters;
+        const collapsedAccounts = new Set();
+        const accountStorageKey = 'mini-robos-collapsed-accounts';
+        try {
+            const savedAccounts = JSON.parse(localStorage.getItem(accountStorageKey));
+            if (Array.isArray(savedAccounts)) savedAccounts.forEach(key => collapsedAccounts.add(key));
+        } catch {}
 
         function el(tag, value, className) {
             const node = document.createElement(tag);
@@ -325,6 +334,42 @@
             if (Array.from(select.options).some(option => option.value === chosen)) select.value = chosen;
         }
 
+        function groupAgents(rows) {
+            const accounts = new Map();
+            for (const row of rows) {
+                const key = row.account_id ?? 'other';
+                if (!accounts.has(key)) accounts.set(key, []);
+                accounts.get(key).push(row);
+            }
+            return Array.from(accounts, ([key, rows]) => {
+                const counts = new Map();
+                for (const row of rows) counts.set(row.status, (counts.get(row.status) || 0) + 1);
+                const summary = [rows.length + (rows.length === 1 ? ' robo' : ' robos')];
+                for (const status of ['on_track', 'failing', 'missed', 'late', 'no_signal', 'paused']) {
+                    if (counts.has(status)) summary.push(counts.get(status) + ' ' + labels[status].toLowerCase());
+                }
+                return { key: String(key), name: key === 'other' ? 'Other (admin only)' : rows[0].client,
+                    rows, summary: summary.join(' · '), problem: ['failing', 'missed', 'late'].some(status => counts.has(status)) };
+            }).sort((a, b) => Number(a.key === 'other') - Number(b.key === 'other')
+                || Number(b.problem) - Number(a.problem) || a.name.localeCompare(b.name));
+        }
+
+        function saveAccountState() {
+            try { localStorage.setItem(accountStorageKey, JSON.stringify([...collapsedAccounts])); } catch {}
+        }
+
+        function showAccountRows(toggle, expanded) {
+            toggle.setAttribute('aria-expanded', String(expanded));
+            byId(toggle.getAttribute('aria-controls')).hidden = !expanded;
+        }
+
+        function setAllAccounts(expanded) {
+            collapsedAccounts.clear();
+            if (!expanded) for (const row of agents) collapsedAccounts.add(String(row.account_id ?? 'other'));
+            saveAccountState();
+            for (const toggle of listing.querySelectorAll('.account-toggle')) showAccountRows(toggle, expanded);
+        }
+
         function renderList() {
             const statusBar = byId('statuses');
             statusBar.replaceChildren(...[['', 'All'], ...Object.entries(labels)].map(([value, name]) => {
@@ -343,7 +388,7 @@
                 && (!filters.type.value || words(row.type) === filters.type.value)
                 && (!filters.source.value || words(row.runs_on) === filters.source.value)
                 && (!query || (row.name + ' ' + (row.client || '') + ' ' + row.slug).toLocaleLowerCase().includes(query)));
-            listing.replaceChildren(...rows.map(row => {
+            function renderRow(row) {
                 const title = el('h2');
                 title.append(link('/mini-robos/' + encodeURIComponent(row.slug), row.name));
                 const last = row.last_run ? time(row.last_run.started_at) + ' · ' + words(row.last_run.status) : 'No run reported';
@@ -354,6 +399,27 @@
                     group('stack compact', group('', el('span', 'Last run', 'label'), el('span', last)),
                         group('', el('span', 'Next run', 'label'), el('span', time(row.next_run)))),
                     group('stack compact', el('span', 'Last 14 expected runs', 'label'), timeline(row.slots)));
+            }
+            listing.replaceChildren(...groupAgents(rows).map(account => {
+                const panel = group('stack compact', ...account.rows.map(renderRow));
+                panel.id = 'account-robos-' + account.key;
+                const toggle = el('button', null, 'account-toggle');
+                toggle.type = 'button';
+                toggle.setAttribute('aria-controls', panel.id);
+                const chevron = el('span', '›', 'account-chevron');
+                chevron.setAttribute('aria-hidden', 'true');
+                toggle.append(chevron, el('strong', account.name), el('span', account.summary, 'muted'));
+                const expanded = Boolean(query) || !collapsedAccounts.has(account.key);
+                toggle.setAttribute('aria-expanded', String(expanded));
+                panel.hidden = !expanded;
+                toggle.addEventListener('click', () => {
+                    const expanded = toggle.getAttribute('aria-expanded') !== 'true';
+                    if (expanded) collapsedAccounts.delete(account.key);
+                    else collapsedAccounts.add(account.key);
+                    saveAccountState();
+                    showAccountRows(toggle, expanded);
+                });
+                return group('stack compact', toggle, panel);
             }));
             if (!rows.length) listing.append(el('p', 'No agents match these filters.', 'muted'));
         }
@@ -373,7 +439,10 @@
                 controls.append(label(title, field));
             }
             listing = group('stack');
-            content.replaceChildren(status, controls, listing);
+            const groupControls = group('actions',
+                button('Expand all', () => setAllAccounts(true)),
+                button('Collapse all', () => setAllAccounts(false)));
+            content.replaceChildren(status, controls, groupControls, listing);
             async function refresh() {
                 try {
                     ({ agents } = await api('/agents'));
