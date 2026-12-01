@@ -37,6 +37,8 @@ def yield_to_campaign():
 WRITE_SCOPE = 'https://www.googleapis.com/auth/spreadsheets'
 META_SCOPE = 'https://www.googleapis.com/auth/drive.metadata.readonly'
 SCOPES = [WRITE_SCOPE, META_SCOPE, 'openid', 'https://www.googleapis.com/auth/userinfo.email']
+# The client-owned SSU Leads workbook may only supply input to Bhago.
+READ_ONLY_WORKBOOKS = frozenset({'1Sl1rK29l38xZMMTheel2NGWP9QqTITm1SlGk3bpYPD4'})
 
 
 @contextmanager
@@ -72,6 +74,8 @@ class SheetsWriter:
                 if match:self.allowed.add(match[1])
 
     def request(self, method, spreadsheet_id, suffix='', **kwargs):
+        if spreadsheet_id in READ_ONLY_WORKBOOKS and method.upper() != 'GET':
+            raise ValueError('The SSU Leads workbook is read-only for the Bhago worker.')
         yield_to_campaign()
         if spreadsheet_id not in self.allowed:
             raise ValueError('This spreadsheet is not an approved saved Bhago source.')
@@ -92,7 +96,7 @@ class SheetsWriter:
 
     def can_edit(self, spreadsheet_id):
         yield_to_campaign()
-        if spreadsheet_id not in self.allowed:return False
+        if spreadsheet_id in READ_ONLY_WORKBOOKS or spreadsheet_id not in self.allowed:return False
         response = self.session.get('https://www.googleapis.com/drive/v3/files/' + spreadsheet_id,
                                     params={'fields':'id,capabilities(canEdit)', 'supportsAllDrives':'true'}, timeout=30)
         if response.status_code in (403, 404):

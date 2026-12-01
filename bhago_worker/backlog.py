@@ -3,7 +3,7 @@ import datetime as dt
 import json
 import uuid
 from outcomes import bind_rows, load_state, load_states, save_state, signature, state_key
-from google_access import google_session, SheetsWriter
+from google_access import READ_ONLY_WORKBOOKS, google_session, SheetsWriter
 
 
 def eligible(recipients, today, states, moment=None, lead_callbacks=False, phone_history=None, blocked_phones=None):
@@ -112,7 +112,7 @@ def plan(kind, today, moment=None):
             if not url:
                 skipped.append({'source':source,'reason':'No saved sheet'});continue
             sid=url.split('/spreadsheets/d/')[1].split('/')[0]
-            if not writer.can_edit(sid):
+            if sid not in READ_ONLY_WORKBOOKS and not writer.can_edit(sid):
                 skipped.append({'source':source,'reason':'No Editor access'});continue
             run={'source':source,'calling_type':kind,'start_date':'0001-01-01',
                  'end_date':(today-dt.timedelta(days=1)).isoformat(),'_allow_empty':True,'_skip_invalid':True}
@@ -267,7 +267,8 @@ def select_planned(run, live_rows):
         ref=old['source_ref'];key=(ref['spreadsheet_id'],ref['sheet_id'],ref['row'])
         live=by_ref.get(key)
         if not live or signature(live)!=signature(old):raise ValueError('Planned backlog row changed; no campaign was started.')
-        live['source_ref']['row_id']=ref['row_id']
+        if ref['spreadsheet_id'] not in READ_ONLY_WORKBOOKS:
+            live['source_ref']['row_id']=ref['row_id']
         if 'prior_calls' in old:live['prior_calls']=old['prior_calls']
         if old.get('approved_attempt_limit')==3:live['approved_attempt_limit']=3
         result.append(live)

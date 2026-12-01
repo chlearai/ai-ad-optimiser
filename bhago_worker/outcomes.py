@@ -9,7 +9,7 @@ import re
 import uuid
 from pathlib import Path
 from openpyxl.utils import get_column_letter
-from google_access import SheetsWriter, google_session, a1
+from google_access import READ_ONLY_WORKBOOKS, SheetsWriter, google_session, a1
 
 COMMON = ['Call ID','Campaign Name','Called At (IST)','Call Status','Duration (seconds)',
           'Outcome','Call Summary','Callback At','Recording Link']
@@ -216,6 +216,12 @@ def identity_matches(row, recipient, indices):
         return False
 
 
+def bind_read_only_row(recipient):
+    ref = recipient['source_ref']
+    identity = f"{ref['spreadsheet_id']}:{ref['sheet_id']}:{signature(recipient)}"
+    ref['row_id'] = 'readonly:' + hashlib.sha256(identity.encode()).hexdigest()
+
+
 def bind_rows(recipients, kind, writer, skip_duplicate_ids=False):
     """Assign a durable row UUID before dialing, with re-read identity checks."""
     from insightdesk_bridge import field_indices
@@ -224,6 +230,10 @@ def bind_rows(recipients, kind, writer, skip_duplicate_ids=False):
         ref = recipient.get('source_ref')
         if not ref or ref.get('source') == 'qwqer':
             raise ValueError('Source-row provenance is missing or suspended. Reread the source before calling.')
+        if ref['spreadsheet_id'] in READ_ONLY_WORKBOOKS:
+            bind_read_only_row(recipient)
+            accepted.append(recipient)
+            continue
         grouped[(ref['spreadsheet_id'],ref['sheet_id'])].append(recipient)
     for group in grouped.values():
         ref=group[0]['source_ref']; title, mapping=schema(writer,ref,kind); width=max(mapping.values())+1
@@ -332,7 +342,11 @@ def write_attempts(writer, recipient, kind, calls):
     limit=3 if kind=='lead' and recipient.get('approved_attempt_limit')==3 else 2
     if len(ordered)>limit:
         raise ValueError('More than two attempts found for this campaign/recipient; results held for review.')
-    ref=recipient['source_ref'];title,mapping=schema(writer,ref,kind,limit);width=max(mapping.values())+1
+    ref=recipient['source_ref']
+    if ref['spreadsheet_id'] in READ_ONLY_WORKBOOKS:
+        # The caller persists these outcomes in Bhago state, including for legacy campaigns.
+        return [call['Session ID'] for call in ordered]
+    title,mapping=schema(writer,ref,kind,limit);width=max(mapping.values())+1
     metadata=writer.metadata(ref['spreadsheet_id']);props=next(s['properties'] for s in metadata['sheets'] if s['properties']['sheetId']==ref['sheet_id'])
     idcol=get_column_letter(mapping['Bhago Row ID']+1)
     ids=writer.values(ref['spreadsheet_id'],[a1(title,f'{idcol}2:{idcol}{props["gridProperties"]["rowCount"]}')])[0]

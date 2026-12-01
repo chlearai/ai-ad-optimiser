@@ -384,6 +384,10 @@ def recipients_from_workbook(book, run):
                         recipient['source_ref']['row_id'] = str(row[row_id_i])
                     if date_i is not None and row[date_i] and not payment:
                         recipient['sourceDate'] = lead_date(row[date_i]).isoformat()
+                    from google_access import READ_ONLY_WORKBOOKS
+                    if book._bhago_spreadsheet_id in READ_ONLY_WORKBOOKS:
+                        from outcomes import bind_read_only_row
+                        bind_read_only_row(recipient)
                 if payment:
                     vehicle = str(row[vehicle_i] or "").strip()
                     if not re.fullmatch(r"[A-Za-z0-9 -]{5,20}", vehicle):
