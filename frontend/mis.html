@@ -1633,18 +1633,30 @@
     // ========================================================================
     // DSU Table 5: Budget MIS by Campus/Program
     // ========================================================================
+    function dsuFinanceSpendPeriod(data) {
+        if (!data.spend_start || !data.spend_end) return '';
+        const formatDate = (day) => new Date(day + 'T00:00:00Z').toLocaleDateString('en-IN', {
+            day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+        });
+        const start = formatDate(data.spend_start);
+        const period = data.spend_start < data.spend_end ? start + ' – ' + formatDate(data.spend_end) : start;
+        return `<p>Google spend ${data.spend_end < data.spend_start ? 'starts' : 'for'} ${escapeHtml(period)}</p>`;
+    }
+
     function buildDSUTable5(data) {
         const fmtMoney = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
         const negClass = (n) => (n || 0) < 0 ? 'negative' : '';
 
         const renderSection = (label, rows, total) => {
-            const rowCount = rows.length || 1;
-            const sectionBody = rows.map((r, idx) => {
-                const budgetCell = (idx === 0 && total.budget > 0)
-                    ? `<td class="text-right" rowspan="${rowCount}" style="vertical-align:middle;background:var(--color-bg-card);font-weight:700">${fmtMoney(total.budget)}</td>`
-                    : '';
+            const sectionBody = rows.map(r => {
                 const statusClass = r.status === 'Live' ? 'status-live' : (r.status === 'Paused' ? 'status-paused' : '');
-                return `<tr><td>${escapeHtml(r.course)}</td><td class="text-center ${statusClass}">${escapeHtml(r.status)}</td>${budgetCell}<td class="text-right num">${fmtMoney(r.spend)}</td><td class="text-right ${negClass(idx === 0 ? total.remaining : 0)} num">${idx === 0 ? fmtMoney(total.remaining) : ''}</td></tr>`;
+                return `<tr>
+                    <td>${escapeHtml(r.course)}</td>
+                    <td class="text-center ${statusClass}">${escapeHtml(r.status)}</td>
+                    <td></td>
+                    <td class="text-right ${negClass(r.spend)} num">${fmtMoney(r.spend)}</td>
+                    <td></td>
+                </tr>`;
             }).join('');
 
             return `
@@ -1662,9 +1674,10 @@
                 <div class="card-header" style="margin-bottom:0.5rem;">
                     <div class="report-title" style="font-size:0.9rem;">Budget by Campus/Program</div>
                 </div>
+                ${dsuFinanceSpendPeriod(data)}
                 <div class="report-table-container">
 <table class="dsu-table">
-                    <thead><tr><th>Course</th><th class="text-center">Status</th><th class="text-right num">Budget</th><th class="text-right num">Spend</th><th class="text-right num">Remaining</th></tr></thead>
+                    <thead><tr><th>Course</th><th class="text-center">Status</th><th class="text-right num">Campus Budget</th><th class="text-right num">Google Spend</th><th class="text-right num">Campus Remaining</th></tr></thead>
                     <tbody>
                         ${renderSection('CAMPUS - 4 PROGRAMMES', data.campus4_rows, data.campus4_total)}
                         ${renderSection('CAMPUS - 3 PROGRAMMES', data.campus3_rows, data.campus3_total)}
@@ -1792,7 +1805,7 @@
                     <div class="form-row" style="align-items:flex-end;">
                         <div class="form-group dsu-budget-form">
                             <label>Date</label>
-                            <input type="date" id="dsuBudgetDate" class="date-input">
+                            <input type="date" id="dsuBudgetDate" class="date-input" min="${DSU_REPORT_INCEPTION}">
                         </div>
                         <div class="form-group dsu-budget-form">
                             <label>Amount</label>
@@ -1816,6 +1829,7 @@
                     </div>
                 </div>
 
+                ${dsuFinanceSpendPeriod(data)}
                 <div style="overflow-x:auto;">
                 <div class="report-table-container">
 <table class="dsu-table7">
@@ -1879,6 +1893,7 @@
                 campus: $('dsuBudgetCampus').value,
             };
             if (!payload.date) { toast('Date is required', true); return; }
+            if (!$('dsuBudgetDate').reportValidity()) return;
             await api('POST', '/reports/dsu/budget-entries', payload);
             toast('Budget entry added');
             dsuEditingBudgetId = null;
@@ -1921,6 +1936,7 @@
                 campus: $('dsuBudgetCampus').value,
             };
             if (!payload.date) { toast('Date is required', true); return; }
+            if (!$('dsuBudgetDate').reportValidity()) return;
             await api('PUT', `/reports/dsu/budget-entries/${dsuEditingBudgetId}`, payload);
             toast('Budget entry updated');
             dsuEditingBudgetId = null;

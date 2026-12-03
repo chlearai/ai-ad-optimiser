@@ -15,15 +15,16 @@ from backend.services.dsu_data import (
     fetch_dsu_lead_pivot, fetch_dsu_application_mis,
     fetch_dsu_budget_mis, fetch_dsu_lead_stages,
     fetch_dsu_monthly_summary,
+    DSU_SEASON_START, DsuSeasonSpendUnavailable, dsu_season_spend_end,
 )
 from pydantic import BaseModel
 from typing import Optional, Literal
-from datetime import datetime
+from datetime import date, datetime
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 # Inception and GST transition dates for DSU
-DSU_INCEPTION = "2026-12-02"
+DSU_INCEPTION = DSU_SEASON_START
 DSU_GST_TRANSITION = "2026-06-19"
 GST_MULTIPLIER = 1.18
 
@@ -353,17 +354,18 @@ def dsu_application_mis(
 
 @router.get("/dsu/budget-mis")
 def dsu_budget_mis(
-    start_date: str = Query(None, description="Start date (default: inception)"),
-    end_date: str = Query(None, description="End date (default: yesterday)"),
+    start_date: Optional[date] = Query(None, description="Start date (default: season inception)"),
+    end_date: Optional[date] = Query(None, description="End date (default: yesterday in India)"),
     db: Session = Depends(get_db),
     user=Depends(get_current_user_required),
 ):
     """DSU Table 5: Budget MIS by Campus/Program."""
-    from datetime import date, timedelta
-    s = start_date or DSU_INCEPTION
-    yesterday = (date.today() - timedelta(days=1)).isoformat()
-    e = end_date or (max(yesterday, DSU_INCEPTION) if not start_date else yesterday)
-    return fetch_dsu_budget_mis(s, e, db_session=db)
+    s = start_date.isoformat() if start_date else DSU_SEASON_START
+    e = end_date.isoformat() if end_date else dsu_season_spend_end()
+    try:
+        return fetch_dsu_budget_mis(s, e, db_session=db)
+    except DsuSeasonSpendUnavailable as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 # ============================================================================
@@ -391,7 +393,10 @@ def dsu_monthly_summary(
     user=Depends(get_current_user_required),
 ):
     """DSU Table 7: Monthly spend summary and balance."""
-    return fetch_dsu_monthly_summary(db_session=db)
+    try:
+        return fetch_dsu_monthly_summary(db_session=db)
+    except DsuSeasonSpendUnavailable as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 # --- Budget entry CRUD for Table 7 ---

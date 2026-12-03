@@ -6,7 +6,7 @@ Maps both to the DSU course taxonomy.
 import json
 import logging
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from collections import defaultdict
 from typing import Dict, Any, List, Optional
 
@@ -14,6 +14,22 @@ from backend.services.crypto import decrypt
 from backend.db.database import get_raw_connection
 
 logger = logging.getLogger("AdOptima")
+
+DSU_SEASON_START = "2026-12-02"
+DSU_SEASON_CAMPAIGNS = {24524607080: "B.Com"}
+DSU_GOOGLE_CUSTOMER_ID = "2909919094"
+
+
+class DsuSeasonSpendUnavailable(Exception):
+    """Google Ads could not provide spend for the current season."""
+
+
+def _dsu_report_today() -> date:
+    return datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+
+
+def dsu_season_spend_end() -> str:
+    return (_dsu_report_today() - timedelta(days=1)).isoformat()
 
 
 def _db_connect():
@@ -149,53 +165,43 @@ def _get_dsu_account_creds() -> Dict[str, Any]:
     return creds
 
 
+def _get_dsu_google_ads_service():
+    from google.ads.googleads.client import GoogleAdsClient
+
+    creds = _get_dsu_account_creds()
+    client_dict = {
+        "developer_token": creds["developer_token"],
+        "client_id": creds["client_id"],
+        "client_secret": creds["client_secret"],
+        "refresh_token": creds["refresh_token"],
+        "use_proto_plus": True,
+    }
+    if creds.get("login_customer_id"):
+        client_dict["login_customer_id"] = creds["login_customer_id"]
+    return GoogleAdsClient.load_from_dict(client_dict).get_service("GoogleAdsService")
+
+
+def _dsu_season_campaign_filter() -> str:
+    return "campaign.id IN (" + ", ".join(map(str, DSU_SEASON_CAMPAIGNS)) + ")"
+
+
 def _fetch_google_ads_campaign_status() -> Dict[str, bool]:
-    """Return {course: is_live} based on actual Google Ads campaign statuses.
-
-    A course is considered live if it has at least one ENABLED campaign.
-    Mapping uses the same keyword-based rules as spend reporting.
-    """
+    """Get enabled status for the campaigns included in the season reports."""
     try:
-        creds = _get_dsu_account_creds()
-        from google.ads.googleads.client import GoogleAdsClient
-
-        client_dict = {
-            "developer_token": creds["developer_token"],
-            "client_id": creds["client_id"],
-            "client_secret": creds["client_secret"],
-            "refresh_token": creds["refresh_token"],
-            "use_proto_plus": True,
-        }
-        login_cid = creds.get("login_customer_id")
-        if login_cid:
-            client_dict["login_customer_id"] = str(login_cid).replace("-", "").strip()
-
-        gclient = GoogleAdsClient.load_from_dict(client_dict)
-        service = gclient.get_service("GoogleAdsService")
-        customer_id = "2909919094"  # DSU customer ID
-
-        query = """
-            SELECT
-              campaign.id,
-              campaign.name,
-              campaign.status
-            FROM campaign
+        service = _get_dsu_google_ads_service()
+        query = f"""
+            SELECT campaign.id, campaign.status FROM campaign
+            WHERE {_dsu_season_campaign_filter()}
         """
-        response = service.search(customer_id=customer_id, query=query)
-        live_courses = set()
-        all_courses = set()
-        for row in response:
-            course = _map_campaign_to_course(row.campaign.name)
-            if not course:
-                continue
-            all_courses.add(course)
-            status_str = str(row.campaign.status).upper() if row.campaign.status else ""
-            # GoogleAdsStatus enum: ENABLED, PAUSED, REMOVED, UNKNOWN
-            if status_str in ("ENABLED", "CAMPAIGNSTATUS.ENABLED", "2"):
-                live_courses.add(course)
-        return {course: course in live_courses for course in all_courses}
-    except Exception as e:
-        logger.warning(f"DSU Google Ads campaign status fetch skipped or failed: {e}")
+        status_by_course = {}
+        for row in service.search(customer_id=DSU_GOOGLE_CUSTOMER_ID, query=query):
+            course = DSU_SEASON_CAMPAIGNS.get(row.campaign.id)
+            if course:
+                enabled = str(row.campaign.status).upper() in ("ENABLED", "CAMPAIGNSTATUS.ENABLED", "2")
+                status_by_course[course] = status_by_course.get(course, False) or enabled
+        return status_by_course
+    except Exception:
+        logger.exception("DSU season campaign status fetch failed")
         return {}
 
 
@@ -209,27 +215,7 @@ def _fetch_google_ads_spend(start_date: str, end_date: str, live_only: bool = Fa
     
     Returns {course: spend_float}."""
     try:
-        creds = _get_dsu_account_creds()
-        from google.ads.googleads.client import GoogleAdsClient
-
-        client_dict = {
-            "developer_token": creds["developer_token"],
-            "client_id": creds["client_id"],
-            "client_secret": creds["client_secret"],
-            "refresh_token": creds["refresh_token"],
-            "use_proto_plus": True,
-        }
-        # Only pass login_customer_id if a manager (MCC) account is linked.
-        # DSU account 2909919094 has no linked manager, so sending an MCC id
-        # causes USER_PERMISSION_DENIED.
-        login_cid = creds.get("login_customer_id")
-        if login_cid:
-            client_dict["login_customer_id"] = str(login_cid).replace("-", "").strip()
-
-        gclient = GoogleAdsClient.load_from_dict(client_dict)
-        service = gclient.get_service("GoogleAdsService")
-        customer_id = "2909919094"  # DSU customer ID
-
+        service = _get_dsu_google_ads_service()
         query = f"""
             SELECT
               campaign.id,
@@ -240,7 +226,7 @@ def _fetch_google_ads_spend(start_date: str, end_date: str, live_only: bool = Fa
             FROM campaign
             WHERE segments.date BETWEEN '{start_date}' AND '{end_date}'
         """
-        response = service.search(customer_id=customer_id, query=query)
+        response = service.search(customer_id=DSU_GOOGLE_CUSTOMER_ID, query=query)
         course_spend = defaultdict(float)
         for row in response:
             cost = (row.metrics.cost_micros or 0) / 1_000_000.0
@@ -894,27 +880,17 @@ def fetch_dsu_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
 # ============================================================================
 
 def fetch_dsu_budget_mis(start_date: str, end_date: str, db_session=None) -> Dict[str, Any]:
-    """Fetch Budget MIS by Campus/Program (Table 5).
-    Uses cumulative spend (legacy + live API) + dsu_budget_entries for campus budgets.
-    Program status is based on actual Google Ads campaign status."""
-    # Use cumulative spend for consistency with Table 2 and Table 4
-    cumulative_rows = fetch_dsu_cumulative_range(start_date, end_date)
-    spend_data = {r["course"]: r["spend"] for r in cumulative_rows}
+    """Report current-season Google spend and receipts by campus and program."""
+    spend_data = defaultdict(float)
+    for _, course, spend in _fetch_dsu_season_daily_spend(start_date, end_date):
+        spend_data[course] += spend
 
-    # Fetch live campaign status from Google Ads for each course
     live_status_by_course = _fetch_google_ads_campaign_status()
-
-    # Fetch campus budgets from DB
-    campus4_budget = 0.0
-    campus3_budget = 0.0
-    if db_session:
-        from backend.db.models import DsuBudgetEntry
-        entries = db_session.query(DsuBudgetEntry).all()
-        for entry in entries:
-            if entry.campus == "Campus 4":
-                campus4_budget += entry.amount
-            elif entry.campus == "Campus 3":
-                campus3_budget += entry.amount
+    budget_by_campus = defaultdict(float)
+    for entry in _dsu_season_budget_entries(db_session):
+        budget_by_campus[_dsu_budget_campus(entry.campus)] += entry.amount
+    campus4_budget = budget_by_campus["Campus 4"]
+    campus3_budget = budget_by_campus["Campus 3"]
 
     def get_spend(key):
         return round(spend_data.get(key, 0))
@@ -926,11 +902,10 @@ def fetch_dsu_budget_mis(start_date: str, end_date: str, db_session=None) -> Dic
         rows = []
         for c in course_list:
             spend = get_spend(c["key"])
-            # Prefer live Google Ads status; fall back to spend-based heuristic if API fails
-            is_live = live_status_by_course.get(c["key"])
-            if is_live is None:
-                is_live = spend > 0
-            status = "Live" if is_live else "Paused"
+            status = "—"
+            if c["key"] in DSU_SEASON_CAMPAIGNS.values():
+                is_live = live_status_by_course.get(c["key"])
+                status = {True: "Live", False: "Paused", None: "Unknown"}[is_live]
             rows.append({
                 "course": c["display"],
                 "status": status,
@@ -941,29 +916,31 @@ def fetch_dsu_budget_mis(start_date: str, end_date: str, db_session=None) -> Dic
     campus4_rows = build_rows(campus4_courses)
     campus3_rows = build_rows(campus3_courses)
 
-    campus4_spend = sum(r["spend"] for r in campus4_rows)
-    campus3_spend = sum(r["spend"] for r in campus3_rows)
+    campus4_spend = sum(spend_data[c["key"]] for c in campus4_courses)
+    campus3_spend = sum(spend_data[c["key"]] for c in campus3_courses)
 
     return {
+        "spend_start": max(start_date, DSU_SEASON_START),
+        "spend_end": end_date,
         "campus4_rows": campus4_rows,
         "campus3_rows": campus3_rows,
         "campus4_total": {
             "course": "Total",
             "budget": round(campus4_budget),
-            "spend": campus4_spend,
-            "remaining": round(campus4_budget - campus4_spend),
+            "spend": round(campus4_spend),
+            "remaining": round(campus4_budget) - round(campus4_spend),
         },
         "campus3_total": {
             "course": "Total",
             "budget": round(campus3_budget),
-            "spend": campus3_spend,
-            "remaining": round(campus3_budget - campus3_spend),
+            "spend": round(campus3_spend),
+            "remaining": round(campus3_budget) - round(campus3_spend),
         },
         "grand_total": {
             "course": "GRAND TOTAL",
             "budget": round(campus4_budget + campus3_budget),
-            "spend": campus4_spend + campus3_spend,
-            "remaining": round((campus4_budget + campus3_budget) - (campus4_spend + campus3_spend)),
+            "spend": round(campus4_spend + campus3_spend),
+            "remaining": round(campus4_budget + campus3_budget) - round(campus4_spend + campus3_spend),
         },
     }
 
@@ -1000,105 +977,58 @@ def fetch_dsu_lead_stages(start_date: str, end_date: str) -> Dict[str, Any]:
 
 
 
-def _month_key_lt(a: str, b: str) -> bool:
-    """Return True if month key a is earlier than month key b (both 'MMM-YYYY')."""
-    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-              "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-    try:
-        ma, ya = a.split("-")
-        mb, yb = b.split("-")
-        ia = months.index(ma)
-        ib = months.index(mb)
-        return (int(ya), ia) < (int(yb), ib)
-    except (ValueError, IndexError):
-        return False
-
-# ============================================================================
-# Table 7: Monthly Spend Summary and Balance
-# ============================================================================
-
 DSU_INCEPTION_DATE = "2025-11-28"
 DSU_NEW_ACCOUNT_START = "2026-04-01"  # new Google Ads account goes live
 DSU_GST_TRANSITION_DATE = "2026-06-19"
 GST_MULTIPLIER = 1.18
 
 
-def _apply_gst_to_cost(raw_cost: float, date_str: str) -> float:
-    """Apply GST rule: no GST till 18-Jun-2026 inclusive, 18% GST from 19-Jun-2026 onwards."""
-    if not raw_cost or raw_cost <= 0:
-        return 0.0
-    if not date_str:
-        return raw_cost
-    from datetime import date as date_type
-    try:
-        spend_day = date_type.fromisoformat(date_str[:10])
-        cutoff = date_type(2026, 6, 18)
-        if spend_day <= cutoff:
-            return raw_cost
-        return raw_cost * GST_MULTIPLIER
-    except (ValueError, TypeError):
-        return raw_cost
-
-
-def _fetch_google_ads_monthly_spend(start_date: str, end_date: str) -> Dict[str, float]:
-    """Fetch Google Ads spend for DSU grouped by month using segments.date.
-    Applies per-day GST (no GST till 18-Jun-2026, 18% from 19-Jun-2026).
-    Aggregates daily spend into monthly totals.
-    Returns {month_key: spend_float} where month_key is 'MMM-YYYY' e.g. 'Jun-2026'."""
-    creds = _get_dsu_account_creds()
-    from google.ads.googleads.client import GoogleAdsClient
-    from collections import defaultdict as dd
-
-    client_dict = {
-        "developer_token": creds["developer_token"],
-        "client_id": creds["client_id"],
-        "client_secret": creds["client_secret"],
-        "refresh_token": creds["refresh_token"],
-        "use_proto_plus": True,
-    }
-    if creds.get("login_customer_id"):
-        client_dict["login_customer_id"] = str(creds["login_customer_id"]).replace("-", "")
-
-    gclient = GoogleAdsClient.load_from_dict(client_dict)
-    service = gclient.get_service("GoogleAdsService")
-    customer_id = "2909919094"
+def _fetch_dsu_season_daily_spend(start_date: str, end_date: str) -> List[tuple[str, str, float]]:
+    """Fetch GST-inclusive daily spend for the configured season campaigns."""
+    start_date = max(date.fromisoformat(start_date).isoformat(), DSU_SEASON_START)
+    end_date = date.fromisoformat(end_date).isoformat()
+    if end_date < start_date:
+        return []
 
     query = f"""
-        SELECT
-          campaign.id,
-          campaign.name,
-          segments.date,
-          metrics.cost_micros
+        SELECT campaign.id, segments.date, metrics.cost_micros
         FROM campaign
         WHERE segments.date BETWEEN '{start_date}' AND '{end_date}'
+          AND {_dsu_season_campaign_filter()}
     """
-    response = service.search(customer_id=customer_id, query=query)
+    spend_rows = []
+    try:
+        service = _get_dsu_google_ads_service()
+        for row in service.search(customer_id=DSU_GOOGLE_CUSTOMER_ID, query=query):
+            course = DSU_SEASON_CAMPAIGNS.get(row.campaign.id)
+            day = str(row.segments.date)
+            if course and start_date <= day <= end_date and row.metrics.cost_micros:
+                spend = row.metrics.cost_micros / 1_000_000
+                if day >= DSU_GST_TRANSITION_DATE:
+                    spend *= GST_MULTIPLIER
+                spend_rows.append((day, course, spend))
+    except Exception as exc:
+        logger.exception("DSU season Google Ads spend could not be loaded")
+        raise DsuSeasonSpendUnavailable("Unable to load DSU Google Ads spend. Try again shortly.") from exc
+    return spend_rows
 
-    month_spend = dd(float)
-    months_order = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
-    for row in response:
-        cost = (row.metrics.cost_micros or 0) / 1_000_000.0
-        if cost == 0:
-            continue
-        day_str = str(row.segments.date) if row.segments.date else ""
-        if not day_str:
-            continue
+def _dsu_season_budget_entries(db_session):
+    if db_session is None:
+        return []
+    from backend.db.models import DsuBudgetEntry
 
-        # Apply per-day GST
-        cost_with_gst = _apply_gst_to_cost(cost, day_str)
+    return (
+        db_session.query(DsuBudgetEntry)
+        .filter(DsuBudgetEntry.entry_date >= DSU_SEASON_START)
+        .order_by(DsuBudgetEntry.entry_date, DsuBudgetEntry.id)
+        .all()
+    )
 
-        # Normalize to month key
-        try:
-            d = date.fromisoformat(day_str)
-            mk = f"{months_order[d.month - 1]}-{d.year}"
-        except (ValueError, TypeError):
-            continue
 
-        month_spend[mk] += cost_with_gst
-
-    return dict(month_spend)
+def _dsu_budget_campus(campus: Optional[str]) -> str:
+    campus = (campus or "").strip().lower()
+    return "Campus 4" if "campus 4" in campus or campus == "4" else "Campus 3"
 
 
 def _normalize_month_key(month_str: str) -> str:
@@ -1134,88 +1064,24 @@ def _normalize_month_key(month_str: str) -> str:
 
 
 def fetch_dsu_monthly_summary(db_session=None) -> Dict[str, Any]:
-    """Fetch Monthly Spend Summary and Balance (Table 7).
-    - Nov-2025 to May-2026: uses fixed spend values from dsu_monthly_spend_fixed DB table (no GST)
-    - Jun-2026 onwards: fetches from Google Ads API with per-day GST applied
-    Uses dsu_budget_entries for received amounts.
-    Returns monthly summaries with manual entries, grand totals."""
-    from datetime import date as date_type
-    from collections import OrderedDict
+    """Report season receipts and Google spend by month without rewriting historical data."""
+    end_date = dsu_season_spend_end()
+    google_spend_map = defaultdict(float)
+    if end_date >= DSU_SEASON_START:
+        google_spend_map[_normalize_month_key(DSU_SEASON_START)] = 0.0
+    for day, _, spend in _fetch_dsu_season_daily_spend(DSU_SEASON_START, end_date):
+        google_spend_map[_normalize_month_key(day)] += spend
 
-    # Step 1: Build google_spend_map
-    # Fixed months: Nov-25 to May-26 (no GST, from DB)
-    # API months: Jun-26 onwards (per-day GST, from Google Ads)
-    google_spend_map = {}
-
-    # Load fixed historical values from DB
-    fixed_months = {}
-    if db_session:
-        from backend.db.models import DsuMonthlySpendFixed
-        fixed_rows = db_session.query(DsuMonthlySpendFixed).all()
-        for fr in fixed_rows:
-            fixed_months[fr.month_key] = fr.google_spend
-            # Normalize to MMM-YYYY format
-            normalized = _normalize_month_key(fr.month_key)
-            google_spend_map[normalized] = fr.google_spend
-
-    # Fetch from Google Ads API for Apr-2026 onwards (new account start)
-    # Use yesterday as end date to match Table 2/4/5 historical range
-    from datetime import timedelta
-    api_end = (date_type.today() - timedelta(days=1)).isoformat()
-    api_start = "2026-04-01"
-    try:
-        api_spend = _fetch_google_ads_monthly_spend(api_start, api_end)
-    except Exception as e:
-        logger.error(f"DSU monthly spend fetch FAILED: {type(e).__name__}: {e}")
-        _spend_error_holder["message"] = f"{type(e).__name__}: {e}"
-        api_spend = {}
-
-    # Step 1b: Auto-freeze completed months so historical values stop changing.
-    # Any month fully in the past (before current month) is written to
-    # dsu_monthly_spend_fixed. The current month stays on live API.
-    if db_session:
-        from backend.db.models import DsuMonthlySpendFixed
-        current_month_key = _normalize_month_key(date_type.today().isoformat())
-        for mk, spend in api_spend.items():
-            # Only freeze months that are before the current month
-            if _month_key_lt(mk, current_month_key):
-                # If not already fixed, store it; if already fixed, keep the stored value
-                if mk not in fixed_months:
-                    db_session.add(DsuMonthlySpendFixed(month_key=mk, google_spend=round(spend, 2)))
-                    fixed_months[mk] = spend
-                    google_spend_map[mk] = spend
-                else:
-                    google_spend_map[mk] = fixed_months[mk]
-            else:
-                google_spend_map[mk] = spend
-        db_session.commit()
-    else:
-        for mk, spend in api_spend.items():
-            google_spend_map[mk] = spend
-
-    # Merge API spend (overrides fixed if any overlap, but shouldn't overlap)
-
-    # Step 2: Load budget entries
-    budget_entries = []
-    if db_session:
-        from backend.db.models import DsuBudgetEntry
-        db_entries = db_session.query(DsuBudgetEntry).order_by(DsuBudgetEntry.entry_date).all()
-        for e in db_entries:
-            campus_val = (e.campus or "").strip()
-            campus_lower = campus_val.lower()
-            if "campus 3" in campus_lower or campus_lower == "3":
-                campus_val = "Campus 3"
-            elif "campus 4" in campus_lower or campus_lower == "4":
-                campus_val = "Campus 4"
-            else:
-                campus_val = "Campus 3"
-            budget_entries.append({
-                "id": e.id,
-                "date": e.entry_date,
-                "amount": e.amount,
-                "invoice": e.invoice or "",
-                "campus": campus_val,
-            })
+    budget_entries = [
+        {
+            "id": entry.id,
+            "date": entry.entry_date,
+            "amount": entry.amount,
+            "invoice": entry.invoice or "",
+            "campus": _dsu_budget_campus(entry.campus),
+        }
+        for entry in _dsu_season_budget_entries(db_session)
+    ]
 
     # Step 3: Collect all month keys
     all_month_keys = set(google_spend_map.keys())
@@ -1248,16 +1114,16 @@ def fetch_dsu_monthly_summary(db_session=None) -> Dict[str, Any]:
         )
         google_spend = google_spend_map.get(mk, 0.0)
         meta_spend = 0.0
-        total_spend = google_spend + meta_spend
-        available_balance = received_monthly - total_spend
+        total_spend = round(google_spend + meta_spend)
+        available_balance = round(received_monthly) - total_spend
 
         monthly_summaries[mk] = {
             "month_key": mk,
             "received_monthly": round(received_monthly),
             "google_spend": round(google_spend),
             "meta_spend": round(meta_spend),
-            "total_spend": round(total_spend),
-            "available_balance": round(available_balance),
+            "total_spend": total_spend,
+            "available_balance": available_balance,
         }
 
     # Step 5: Build table rows (one row per budget entry, virtual rows for months with no entries)
@@ -1271,7 +1137,7 @@ def fetch_dsu_monthly_summary(db_session=None) -> Dict[str, Any]:
             year_part = mk.split("-")[1] if "-" in mk else "2026"
             m_name = mk.split("-")[0] if "-" in mk else "Jan"
             m_idx = months_order.index(m_name) if m_name in months_order else 0
-            virtual_date = f"{year_part}-{m_idx + 1:02d}-01"
+            virtual_date = max(f"{year_part}-{m_idx + 1:02d}-01", DSU_SEASON_START)
             table7_rows.append({
                 "id": f"virtual_{mk}",
                 "date": virtual_date,
@@ -1300,12 +1166,14 @@ def fetch_dsu_monthly_summary(db_session=None) -> Dict[str, Any]:
                 })
 
     grand_total_amount = sum(e["amount"] for e in budget_entries)
-    grand_total_google = sum(s["google_spend"] for s in monthly_summaries.values())
+    grand_total_google = sum(google_spend_map.values())
     grand_total_meta = sum(s["meta_spend"] for s in monthly_summaries.values())
-    grand_total_total_spend = sum(s["total_spend"] for s in monthly_summaries.values())
-    grand_total_balance = grand_total_amount - grand_total_total_spend
+    grand_total_total_spend = grand_total_google + grand_total_meta
+    grand_total_balance = round(grand_total_amount) - round(grand_total_total_spend)
 
     return {
+        "spend_start": DSU_SEASON_START,
+        "spend_end": end_date,
         "rows": table7_rows,
         "grand_total": {
             "amount": round(grand_total_amount),
