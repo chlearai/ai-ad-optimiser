@@ -1,6 +1,7 @@
 'use strict';
 const outcomes=['No Answer','Busy','Declined','Inactivity','Voicemail','AI / Technical Error','Unknown Error','ASR Error'];
 exports.retryOutcomes=kind=>kind==='lead'?['No Answer','Busy','Declined']:outcomes.filter(x=>x!=='Inactivity');
+exports.retryIntervalMinutes=kind=>kind==='payment'?10:5;
 exports.configure=async function(page,totalAttempts=2,kind='payment'){
   if(![1,2].includes(totalAttempts))throw new Error('Invalid remaining attempt budget');
   const toggle=page.locator('#retry-toggle');
@@ -22,13 +23,17 @@ exports.configure=async function(page,totalAttempts=2,kind='payment'){
   }
   if((await attempts.locator('span').innerText()).trim()!=='1') throw new Error('Exactly one retry is required: two total attempts.');
   const decrease=page.getByRole('button',{name:'Decrease retry interval',exact:true});
+  const interval=decrease.locator('..').locator('span');
+  const target=exports.retryIntervalMinutes(kind);
   for(let i=0;i<30;i++) {
-    const value=(await decrease.locator('..').locator('span').innerText()).trim();
-    if(value==='5m') break;
-    if(!await decrease.isEnabled()) throw new Error('Cannot set retry interval to five minutes');
-    await decrease.click();
+    const value=(await interval.innerText()).trim();
+    if(value===`${target}m`) break;
+    const increase=/^\d+m$/.test(value)&&parseInt(value,10)<target;
+    const button=increase?page.getByRole('button',{name:'Increase retry interval',exact:true}):decrease;
+    if(!await button.isEnabled()) throw new Error(`Cannot set retry interval to ${target} minutes`);
+    await button.click();
   }
-  if((await decrease.locator('..').locator('span').innerText()).trim()!=='5m') throw new Error('Retry interval verification failed');
+  if((await interval.innerText()).trim()!==`${target}m`) throw new Error('Retry interval verification failed');
   for(const label of outcomes) {
     const button=page.getByRole('button',{name:label,exact:true});
     const selected=(await button.getAttribute('class')).includes('border-primary');
