@@ -1615,9 +1615,10 @@
                 <div class="card-header" style="margin-bottom:0.5rem;">
                     <div class="report-title" style="font-size:0.9rem;">Applications by Campus/Program</div>
                 </div>
+                <p>2027–28 planning targets for submitted applications</p>
                 <div class="report-table-container">
 <table class="dsu-table">
-                    <thead><tr><th>Course</th><th class="text-right num">Apps</th><th class="text-right num">CPA</th><th class="text-right num">Spend</th><th class="text-right num">Target</th></tr></thead>
+                    <thead><tr><th>Course</th><th class="text-right num">Apps</th><th class="text-right num">CPA</th><th class="text-right num">Spend</th><th class="text-right num">Planning Target</th></tr></thead>
                     <tbody>
                         ${renderSection('CAMPUS - 4 PROGRAMMES', data.campus4_rows, data.campus4_total)}
                         ${renderSection('CAMPUS - 3 PROGRAMMES', data.campus3_rows, data.campus3_total)}
@@ -1677,7 +1678,7 @@
                 ${dsuFinanceSpendPeriod(data)}
                 <div class="report-table-container">
 <table class="dsu-table">
-                    <thead><tr><th>Course</th><th class="text-center">Status</th><th class="text-right num">Campus Budget</th><th class="text-right num">Google Spend</th><th class="text-right num">Campus Remaining</th></tr></thead>
+                    <thead><tr><th>Course</th><th class="text-center" title="Live means at least one Google Ads campaign is enabled for the course.">Status</th><th class="text-right num">Campus Budget</th><th class="text-right num">Google Spend</th><th class="text-right num">Campus Remaining</th></tr></thead>
                     <tbody>
                         ${renderSection('CAMPUS - 4 PROGRAMMES', data.campus4_rows, data.campus4_total)}
                         ${renderSection('CAMPUS - 3 PROGRAMMES', data.campus3_rows, data.campus3_total)}

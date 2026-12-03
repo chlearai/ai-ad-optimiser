@@ -19,6 +19,47 @@ def google_row(campaign_id, day, cost_micros):
 
 
 class DsuSeasonReportTests(TestCase):
+    def test_budget_status_includes_enabled_campaigns_without_spend(self):
+        def search(*, customer_id, query):
+            if "metrics.cost_micros" in query:
+                return [google_row(24524607080, "2026-12-02", 96_250_000)]
+            return [
+                SimpleNamespace(campaign=SimpleNamespace(id=campaign_id, name=name, status=status))
+                for campaign_id, (name, status) in enumerate((
+                    ("CHLEAR_DSU_BTech_Bangalore_Search_Ads", 2),
+                    ("CHLEAR_DSU_BTech_Previous_Search_Ads", 3),
+                    ("CHLEAR_DSU_BBA_Bangalore_Search_Ads", 2),
+                    ("CHLEAR_DSU_BCA_Bangalore_Search_Ads", 2),
+                    ("CHLEAR_DSU_BCom_Bangalore_Search_Ads", 2),
+                    ("CHLEAR_DSU_MBA_Bangalore_Search_Ads", 3),
+                ), start=1)
+            ]
+
+        ads = SimpleNamespace(search=search)
+        with patch.object(dsu_data, "_get_dsu_google_ads_service", return_value=ads):
+            budget = dsu_data.fetch_dsu_budget_mis("2026-12-02", "2026-12-02")
+
+        rows = {row["course"]: (row["status"], row["spend"])
+                for row in budget["campus4_rows"] + budget["campus3_rows"]}
+        self.assertEqual(rows["B.Tech"], ("Live", 0))
+        self.assertEqual(rows["BBA"], ("Live", 0))
+        self.assertEqual(rows["BCA"], ("Live", 0))
+        self.assertEqual(rows["B Com"], ("Live", 114))
+        self.assertEqual(rows["MBA"], ("Paused", 0))
+
+    def test_application_targets_roll_up_by_campus(self):
+        with (
+            patch.object(dsu_data, "_fetch_lsq_lead_details", return_value=[]),
+            patch.object(dsu_data, "fetch_dsu_cumulative_range", return_value=[]),
+        ):
+            report = dsu_data.fetch_dsu_application_mis("2026-12-02", "2026-12-02")
+
+        self.assertEqual(report["campus4_total"]["target"], 325)
+        self.assertEqual(report["campus3_total"]["target"], 185)
+        self.assertEqual(report["grand_total"]["target"], 510)
+        self.assertTrue(all(row["target"] > 0 for row in report["campus3_rows"]))
+        self.assertEqual(report["grand_total"]["submitted"], 0)
+
     def test_both_reports_reconcile_bcom_spend_and_season_receipts(self):
         engine = create_engine("sqlite://")
         DsuBudgetEntry.__table__.create(engine)
@@ -34,7 +75,9 @@ class DsuSeasonReportTests(TestCase):
         def search(*, customer_id, query):
             self.assertEqual(customer_id, "2909919094")
             queries.append(query)
-            return rows
+            return rows if "metrics.cost_micros" in query else [
+                SimpleNamespace(campaign=SimpleNamespace(id=bcom_id, status=2))
+            ]
 
         ads = SimpleNamespace(search=search)
         with Session(engine) as db, (

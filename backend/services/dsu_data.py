@@ -185,24 +185,27 @@ def _dsu_season_campaign_filter() -> str:
     return "campaign.id IN (" + ", ".join(map(str, DSU_SEASON_CAMPAIGNS)) + ")"
 
 
-def _fetch_google_ads_campaign_status() -> Dict[str, bool]:
-    """Get enabled status for the campaigns included in the season reports."""
+def _fetch_google_ads_campaign_status() -> Optional[Dict[str, str]]:
+    """Get course status from the DSU account, independently of reported spend."""
     try:
         service = _get_dsu_google_ads_service()
-        query = f"""
-            SELECT campaign.id, campaign.status FROM campaign
-            WHERE {_dsu_season_campaign_filter()}
-        """
+        query = "SELECT campaign.id, campaign.name, campaign.status FROM campaign"
         status_by_course = {}
         for row in service.search(customer_id=DSU_GOOGLE_CUSTOMER_ID, query=query):
-            course = DSU_SEASON_CAMPAIGNS.get(row.campaign.id)
-            if course:
-                enabled = str(row.campaign.status).upper() in ("ENABLED", "CAMPAIGNSTATUS.ENABLED", "2")
-                status_by_course[course] = status_by_course.get(course, False) or enabled
+            course = DSU_SEASON_CAMPAIGNS.get(row.campaign.id) or _map_campaign_to_course(row.campaign.name)
+            if course == "DSAT":
+                course = "B.Tech"
+            if not course:
+                continue
+            status = str(row.campaign.status).upper()
+            if status in ("ENABLED", "CAMPAIGNSTATUS.ENABLED", "2"):
+                status_by_course[course] = "Live"
+            elif status in ("PAUSED", "CAMPAIGNSTATUS.PAUSED", "3"):
+                status_by_course.setdefault(course, "Paused")
         return status_by_course
     except Exception:
-        logger.exception("DSU season campaign status fetch failed")
-        return {}
+        logger.exception("DSU campaign status fetch failed")
+        return None
 
 
 def _fetch_google_ads_spend(start_date: str, end_date: str, live_only: bool = False) -> Dict[str, float]:
@@ -778,24 +781,27 @@ APPLICATION_SUBMITTED_STATUSES = {
 }
 
 # Campus mapping: Campus 4 = B.Tech; Campus 3 = all others
+# 2027–28 planning targets for submitted applications. Use DSU's prior-season
+# application counts as the baseline and AISHE 2023–24 enrolment as a demand
+# check. Keep trial goals for courses with limited prior submissions.
 CAMPUS4_COURSES = [
-    {"key": "B.Tech", "display": "B.Tech", "target": 522},
+    {"key": "B.Tech", "display": "B.Tech", "target": 325},
 ]
 CAMPUS3_COURSES = [
-    {"key": "B.Sc Data Science", "display": "BSc Data Science", "target": 7},
+    {"key": "B.Sc Data Science", "display": "BSc Data Science", "target": 5},
     {"key": "M.Sc Data Science", "display": "MSc Data Science", "target": 6},
-    {"key": "School of Law", "display": "LAW", "target": 10},
-    {"key": "MBA", "display": "MBA", "target": 39},
-    {"key": "BBA", "display": "BBA", "target": 12},
-    {"key": "BCA", "display": "BCA", "target": 30},
-    {"key": "JMC", "display": "JMC", "target": 7},
-    {"key": "B.Sc Biological Sciences", "display": "B.Sc. Biological Science", "target": 9},
-    {"key": "M.Sc Biological Sciences", "display": "M.Sc. Biological Science", "target": 6},
-    {"key": "B.Sc Cyber Security", "display": "B.Sc. Cyber security", "target": 0},
-    {"key": "M.Sc Cyber Security", "display": "M.Sc. Cyber security", "target": 0},
-    {"key": "B.Com", "display": "B Com", "target": 5},
-    {"key": "B.Design", "display": "B Design", "target": 13},
-    {"key": "MCA", "display": "MCA", "target": 29},
+    {"key": "School of Law", "display": "LAW", "target": 18},
+    {"key": "MBA", "display": "MBA", "target": 30},
+    {"key": "BBA", "display": "BBA", "target": 15},
+    {"key": "BCA", "display": "BCA", "target": 25},
+    {"key": "JMC", "display": "JMC", "target": 5},
+    {"key": "B.Sc Biological Sciences", "display": "B.Sc. Biological Science", "target": 25},
+    {"key": "M.Sc Biological Sciences", "display": "M.Sc. Biological Science", "target": 12},
+    {"key": "B.Sc Cyber Security", "display": "B.Sc. Cyber security", "target": 6},
+    {"key": "M.Sc Cyber Security", "display": "M.Sc. Cyber security", "target": 7},
+    {"key": "B.Com", "display": "B Com", "target": 15},
+    {"key": "B.Design", "display": "B Design", "target": 6},
+    {"key": "MCA", "display": "MCA", "target": 10},
 ]
 
 
@@ -895,17 +901,14 @@ def fetch_dsu_budget_mis(start_date: str, end_date: str, db_session=None) -> Dic
     def get_spend(key):
         return round(spend_data.get(key, 0))
 
-    campus4_courses = [{"key": "B.Tech", "display": "B.Tech"}]
-    campus3_courses = [{"key": c["key"], "display": c["display"]} for c in CAMPUS3_COURSES]
+    campus4_courses = CAMPUS4_COURSES
+    campus3_courses = CAMPUS3_COURSES
 
     def build_rows(course_list):
         rows = []
         for c in course_list:
             spend = get_spend(c["key"])
-            status = "—"
-            if c["key"] in DSU_SEASON_CAMPAIGNS.values():
-                is_live = live_status_by_course.get(c["key"])
-                status = {True: "Live", False: "Paused", None: "Unknown"}[is_live]
+            status = live_status_by_course.get(c["key"], "—") if live_status_by_course is not None else "Unknown"
             rows.append({
                 "course": c["display"],
                 "status": status,
