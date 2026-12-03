@@ -1733,21 +1733,22 @@
         const balanceClass = (n) => negClass(n);
 
         const body = rows.map(r => {
-            const monthlyCells = r.is_first_in_month
+            const monthCellAttrs = `${r.month_rowspan > 1 ? `rowspan="${r.month_rowspan}"` : ''} style="vertical-align:middle;background:var(--color-bg-card)"`;
+            const receivedMonthlyCell = r.is_first_in_month
+                ? `<td class="text-right" ${monthCellAttrs}>${fmtMoney(r.received_monthly)}</td>`
+                : '';
+            const monthlySpendCells = r.is_first_in_month
                 ? `
-                    <td class="text-right" ${r.month_rowspan > 1 ? `rowspan="${r.month_rowspan}"` : ''} style="vertical-align:middle;background:var(--color-bg-card)">
-                        ${fmtMoney(r.received_monthly)}
-                    </td>
-                    <td class="text-right" ${r.month_rowspan > 1 ? `rowspan="${r.month_rowspan}"` : ''} style="vertical-align:middle;background:var(--color-bg-card)">
+                    <td class="text-right" ${monthCellAttrs}>
                         ${fmtMoney(r.google_spend)}
                     </td>
-                    <td class="text-right" ${r.month_rowspan > 1 ? `rowspan="${r.month_rowspan}"` : ''} style="vertical-align:middle;background:var(--color-bg-card)">
+                    <td class="text-right" ${monthCellAttrs}>
                         ${fmtMoney(r.meta_spend)}
                     </td>
-                    <td class="text-right" ${r.month_rowspan > 1 ? `rowspan="${r.month_rowspan}"` : ''} style="vertical-align:middle;background:var(--color-bg-card)">
+                    <td class="text-right" ${monthCellAttrs}>
                         ${fmtMoney(r.total_spend)}
                     </td>
-                    <td class="text-right ${negClass(r.available_balance)}" ${r.month_rowspan > 1 ? `rowspan="${r.month_rowspan}"` : ''} style="vertical-align:middle;background:var(--color-bg-card)">
+                    <td class="text-right ${negClass(r.available_balance)}" ${monthCellAttrs}>
                         ${fmtMoney(r.available_balance)}
                     </td>`
                 : '';
@@ -1761,9 +1762,10 @@
                 return `<tr style="opacity:0.85">
                     <td>${escapeHtml(fmtDate(r.date))}</td>
                     <td class="text-right num">₹0</td>
-                    ${monthlyCells}
+                    ${receivedMonthlyCell}
                     <td>-</td>
                     <td>-</td>
+                    ${monthlySpendCells}
                     <td class="text-center">${actions}</td>
                 </tr>`;
             }
@@ -1771,9 +1773,10 @@
             return `<tr>
                 <td style="white-space:nowrap">${escapeHtml(fmtDate(r.date))}</td>
                 <td class="text-right num">${fmtMoney(r.amount)}</td>
-                ${monthlyCells}
+                ${receivedMonthlyCell}
                 <td>${escapeHtml(r.invoice || '-')}</td>
                 <td>${escapeHtml(r.campus || '-')}</td>
+                ${monthlySpendCells}
                 <td class="text-center">${actions}</td>
             </tr>`;
         }).join('');
