@@ -23,7 +23,7 @@ from datetime import datetime
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 # Inception and GST transition dates for DSU
-DSU_INCEPTION = "2025-11-28"
+DSU_INCEPTION = "2026-12-02"
 DSU_GST_TRANSITION = "2026-06-19"
 GST_MULTIPLIER = 1.18
 
@@ -82,9 +82,9 @@ def dsu_performance(
     t1_start_date = t1_start or yesterday
     t1_end_date = t1_end or yesterday
 
-    # Table 2 date range — default to inception to yesterday
+    # The inception range includes launch day before a previous-day report exists.
     t2_start_date = t2_start or DSU_INCEPTION
-    t2_end_date = t2_end or yesterday
+    t2_end_date = t2_end or (max(yesterday, DSU_INCEPTION) if not t2_start else yesterday)
 
     daily_raw = fetch_dsu_daily_range(t1_start_date, t1_end_date)
     # GST is already applied per-day inside _fetch_google_ads_spend.
@@ -154,13 +154,13 @@ def dsu_performance(
             "report_generated_at": datetime.utcnow().isoformat() + "Z",
         },
         "daily": {
-            "title": f"TABLE 1: {t1_start_date}" + (f" to {t1_end_date}" if t1_start_date != t1_end_date else ""),
+            "title": f"Daily Performance: {t1_start_date}" + (f" to {t1_end_date}" if t1_start_date != t1_end_date else ""),
             "subtitle": "WITHOUT GST (BASE CAMPAIGN METRICS)" if t1_end_date < DSU_GST_TRANSITION else "WITH GST (18% APPLIED)",
             "rows": daily,
             "total": daily_total,
         },
         "cumulative": {
-            "title": f"TABLE 2: {t2_start_date} to {t2_end_date}",
+            "title": f"Cumulative Performance: {t2_start_date} to {t2_end_date}",
             "subtitle": "WITHOUT GST (BASE CAMPAIGN METRICS)" if t2_end_date < DSU_GST_TRANSITION else "WITH GST (18% APPLIED)",
             "rows": cumulative,
             "total": cum_total,
@@ -178,7 +178,6 @@ def dsu_performance_pdf(
     db: Session = Depends(get_db),
     user=Depends(get_current_user_required),
 ):
-    from datetime import date, timedelta
     from io import BytesIO
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
@@ -186,12 +185,14 @@ def dsu_performance_pdf(
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.lib.units import cm
 
-    account = db.query(Account).filter(Account.name == "DSU").first()
-    if not account:
-        raise HTTPException(status_code=404, detail="DSU account not found")
-
-    yesterday = (date.today() - timedelta(days=1)).isoformat()
-    data = dsu_performance(db, user)
+    data = dsu_performance(
+        t1_start=t1_start,
+        t1_end=t1_end,
+        t2_start=t2_start,
+        t2_end=t2_end,
+        db=db,
+        user=user,
+    )
     section = data["daily" if table == "daily" else "cumulative"]
     rows = section["rows"]
     total = section["total"]
@@ -277,7 +278,8 @@ def dsu_performance_pdf(
 
     doc.build(elements)
     buffer.seek(0)
-    filename = f"DSU_{table}_{yesterday}.pdf"
+    end_date = data["t1_end" if table == "daily" else "t2_end"]
+    filename = f"DSU_{table}_{end_date}.pdf"
     return StreamingResponse(
         buffer,
         media_type="application/pdf",
@@ -340,7 +342,8 @@ def dsu_application_mis(
     """DSU Table 4: Application Submitted and CPA by Campus/Program."""
     from datetime import date, timedelta
     s = start_date or DSU_INCEPTION
-    e = end_date or (date.today() - timedelta(days=1)).isoformat()
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    e = end_date or (max(yesterday, DSU_INCEPTION) if not start_date else yesterday)
     return fetch_dsu_application_mis(s, e)
 
 
@@ -358,7 +361,8 @@ def dsu_budget_mis(
     """DSU Table 5: Budget MIS by Campus/Program."""
     from datetime import date, timedelta
     s = start_date or DSU_INCEPTION
-    e = end_date or (date.today() - timedelta(days=1)).isoformat()
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    e = end_date or (max(yesterday, DSU_INCEPTION) if not start_date else yesterday)
     return fetch_dsu_budget_mis(s, e, db_session=db)
 
 

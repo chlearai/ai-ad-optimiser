@@ -1197,11 +1197,12 @@
         }
     }
 
+    const DSU_REPORT_INCEPTION = '2026-12-02';
     let dsuT1Range = { preset: 'today', start: '', end: '' };
     let dsuT2Range = { preset: 'inception', start: '', end: '' };
 
     function computeDSUDateRange(preset, rangeObj) {
-        // Table 2 is historical / previous-day performance, so all presets end on yesterday.
+        // Cumulative reporting uses yesterday unless the selection includes launch day or today.
         const end = today();
         end.setDate(end.getDate() - 1);
         let start = new Date(end);
@@ -1215,7 +1216,10 @@
             case 'last15': start.setDate(end.getDate() - 14); break;
             case 'last30': start.setDate(end.getDate() - 29); break;
             case 'thisMonth': start.setDate(1); break;
-            case 'inception': start = new Date('2025-11-28'); break;
+            case 'inception':
+                start = new Date(DSU_REPORT_INCEPTION + 'T00:00:00');
+                if (end < start) end.setTime(start.getTime());
+                break;
             case 'custom': return;
         }
         rangeObj.preset = preset;
@@ -1324,12 +1328,10 @@
 
     function dsuTabBar() {
         const tabs = [
-            { id: 't1t2', label: 'Table 1 & 2: Course Performance' },
-            { id: 't3', label: 'Table 3: Lead Pivot' },
-            { id: 't4', label: 'Table 4: Application MIS' },
-            { id: 't5', label: 'Table 5: Budget MIS' },
-            { id: 't6', label: 'Table 6: Lead Stages' },
-            { id: 't7', label: 'Table 7: Monthly Summary' },
+            { id: 't1t2', label: 'Course Performance' },
+            { id: 't4', label: 'Applications' },
+            { id: 't5', label: 'Budget' },
+            { id: 't7', label: 'Monthly Summary' },
         ];
         return `<div class="report-tabs">
             ${tabs.map(t => `<button class="btn ${dsuActiveTab===t.id?'btn-primary':'btn-secondary'}" onclick="dsuSwitchTab('${t.id}')">${t.label}</button>`).join('')}
@@ -1407,7 +1409,7 @@
             const custom = dsuT1Range.preset === 'custom';
             return `
                 <div class="dsu-radio-bar">
-                    <span>Table 1:</span>
+                    <span>Daily Performance</span>
                     <label><input type="radio" name="dsuT1Mode" value="yesterday" ${dsuT1Range.preset==='yesterday'?'checked':''} onchange="dsuT1Preset('yesterday')"><span>Yesterday</span></label>
                     <label><input type="radio" name="dsuT1Mode" value="today" ${dsuT1Range.preset==='today'?'checked':''} onchange="dsuT1Preset('today')"><span>Today</span></label>
                     <label><input type="radio" name="dsuT1Mode" value="custom" ${custom?'checked':''} onchange="dsuT1Preset('custom')"><span>Custom</span></label>
@@ -1424,12 +1426,9 @@
         };
 
         const dsuT2DateSelector = () => {
-            const inceptionDate = (data && data.inception_date) || '2025-11-28';
             let label;
-            if (dsuT2Range.preset === 'custom') {
+            if (dsuT2Range.preset === 'custom' || dsuT2Range.preset === 'inception') {
                 label = `${formatHeaderDate(dsuT2Range.start)} — ${formatHeaderDate(dsuT2Range.end)}`;
-            } else if (dsuT2Range.preset === 'inception') {
-                label = `${formatHeaderDate(inceptionDate)} — ${formatHeaderDate(dsuT2Range.end)}`;
             } else if (dsuT2Range.preset === 'yesterday') {
                 label = formatHeaderDate(dsuT2Range.start);
             } else if (dsuT2Range.preset === 'today') {
@@ -1440,7 +1439,7 @@
             const custom = dsuT2Range.preset === 'custom';
             return `
                 <div class="dsu-radio-bar">
-                    <span>Table 2:</span>
+                    <span>Cumulative Performance</span>
                     <select id="dsuT2Preset" onchange="dsuT2Preset(this.value)" class="date-input" style="padding:3px 6px;border:1px solid var(--color-border-input);border-radius:var(--radius-sm);font-size:11px;background:var(--color-bg-input);color:var(--color-text-primary);"
                         onfocus="this.style.background='#fff'">
                         <option value="yesterday" ${dsuT2Range.preset==='yesterday'?'selected':''}>Yesterday</option>
@@ -1500,7 +1499,7 @@
             <div class="report-controls-row">${dsuT1DateSelector()}</div>
         `;
         const t2Header = `
-            <tr><th colspan="4" class="dsu-mis-row">${dsuT2Range.preset === 'custom' ? `${formatHeaderDate(dsuT2Range.start)} — ${formatHeaderDate(dsuT2Range.end)}` : (dsuT2Range.preset === 'inception' ? `28th November 2025 — ${formatHeaderDate(dsuT2Range.end)}` : formatHeaderDate(dsuT2Range.end))}</th></tr>
+            <tr><th colspan="4" class="dsu-mis-row">${['custom', 'inception'].includes(dsuT2Range.preset) ? `${formatHeaderDate(dsuT2Range.start)} — ${formatHeaderDate(dsuT2Range.end)}` : formatHeaderDate(dsuT2Range.end)}</th></tr>
         `;
         const t2Controls = `
             <div class="report-controls-row">${dsuT2DateSelector()}</div>
@@ -1523,8 +1522,8 @@
                     </div>
                 </div>
                 <div style="margin-top:16px;display:flex;gap:.75rem;justify-content:flex-end">
-                    <button class="btn btn-primary" onclick="downloadDSUPDF('daily')">Download Table 1 PDF</button>
-                    <button class="btn btn-success" onclick="downloadDSUPDF('cumulative')">Download Table 2 PDF</button>
+                    <button class="btn btn-primary" onclick="downloadDSUPDF('daily')">Download Daily Performance PDF</button>
+                    <button class="btn btn-success" onclick="downloadDSUPDF('cumulative')">Download Cumulative Performance PDF</button>
                 </div>
             </div>
             <div class="card" style="margin-top:16px; padding:12px; border:1px solid var(--color-accent); background:var(--color-accent-light); border-radius:var(--radius-md); font-size:12px; color:var(--color-accent-text); font-weight:500; text-align:center;">
@@ -1614,7 +1613,7 @@
             ${dsuTabBar()}
             <div class="card" style="padding:0.75rem;">
                 <div class="card-header" style="margin-bottom:0.5rem;">
-                    <div class="report-title" style="font-size:0.9rem;">Table 4: Application Submitted and CPA by Campus/Program</div>
+                    <div class="report-title" style="font-size:0.9rem;">Applications by Campus/Program</div>
                 </div>
                 <div class="report-table-container">
 <table class="dsu-table">
@@ -1661,7 +1660,7 @@
             ${dsuTabBar()}
             <div class="card" style="padding:0.75rem;">
                 <div class="card-header" style="margin-bottom:0.5rem;">
-                    <div class="report-title" style="font-size:0.9rem;">Table 5: Budget MIS by Campus/Program</div>
+                    <div class="report-title" style="font-size:0.9rem;">Budget by Campus/Program</div>
                 </div>
                 <div class="report-table-container">
 <table class="dsu-table">
@@ -2545,7 +2544,14 @@
 
     async function downloadDSUPDF(table) {
         try {
-            const res = await fetch(API + '/reports/dsu-performance/pdf?table=' + encodeURIComponent(table), {
+            const params = new URLSearchParams({
+                table,
+                t1_start: dsuT1Range.start,
+                t1_end: dsuT1Range.end,
+                t2_start: dsuT2Range.start,
+                t2_end: dsuT2Range.end,
+            });
+            const res = await fetch(API + '/reports/dsu-performance/pdf?' + params, {
                 headers: { 'Authorization': 'Bearer ' + token }
             });
             if (!res.ok) throw new Error(await res.text() || 'PDF download failed');
