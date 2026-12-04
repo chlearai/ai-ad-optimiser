@@ -42,13 +42,14 @@ test('both Course Performance tables put CPL before all spend columns', () => {
 test('Applications preserves submissions and shows Meta placeholders separately', () => {
     const element = {};
     const { buildDSUTable4 } = createRenderers(() => element, String, () => '', '2026-12-02');
-    const totals = { course: 'Total', submitted: 2, cpa: 57, spend: 114, target: 15 };
+    const totals = { course: 'Total', submitted: 2, google_submitted: 2, meta_submitted: null, cpa: 57, spend: 114, target: 15 };
     buildDSUTable4({
         ...reportRange, campus4_rows: [], campus3_rows: [{ ...totals, course: 'B.Com' }],
         campus4_total: { course: 'Total', submitted: 0, spend: 0, target: 325 },
         campus3_total: totals, grand_total: { ...totals, course: 'GRAND TOTAL', target: 510 },
     });
-    assert.deepEqual(reportRows(element.innerHTML)[3], ['B.Com', '2', '—', '₹57', '₹114', '—', '₹114', '15']);
+    assert.match(element.innerHTML, />Submitted Appls\.<.*>Google Appls\.<.*>Meta Appls\.</s);
+    assert.deepEqual(reportRows(element.innerHTML)[3], ['B.Com', '2', '2', '—', '₹57', '₹114', '—', '₹114', '15']);
 });
 
 test('budget aligns spend and remaining when both campuses have zero budget', () => {

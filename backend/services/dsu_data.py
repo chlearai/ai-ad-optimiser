@@ -816,11 +816,17 @@ def fetch_dsu_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
     submitted_counts = defaultdict(int)
     for lead in leads:
         status_lower = (lead["application_status"] or "").lower().strip()
-        if status_lower in APPLICATION_SUBMITTED_STATUSES:
-            course = lead["course"]
-            if course in ("Direct Traffic", "GGL-DSAT"):
-                course = "B.Tech"
-            submitted_counts[course] += 1
+        sources = [(lead.get(field) or "").strip().upper() for field in ("source", "student_source")]
+        google_attributed = any(
+            source.startswith(("GGL-", "GGL_")) or source in {"GGL", "GOOGLE", "GOOGLE ADS"}
+            for source in sources
+        )
+        if status_lower not in APPLICATION_SUBMITTED_STATUSES or not google_attributed or EXCLUDED_SOURCES.intersection(sources):
+            continue
+        course = lead["course"]
+        if course in ("Direct Traffic", "GGL-DSAT"):
+            course = "B.Tech"
+        submitted_counts[course] += 1
 
     if end_date >= DSU_SEASON_START:
         spend_data = _fetch_dsu_season_spend_by_course(start_date, end_date)
@@ -831,12 +837,16 @@ def fetch_dsu_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
     def build_rows(course_list):
         rows = []
         for c in course_list:
-            submitted = submitted_counts.get(c["key"], 0)
+            google_submitted = submitted_counts.get(c["key"], 0)
+            meta_submitted = None
+            submitted = google_submitted + (meta_submitted or 0)
             spend = spend_data.get(c["key"], 0)
             cpa = round(spend / submitted) if submitted > 0 else 0
             rows.append({
                 "course": c["display"],
                 "submitted": submitted,
+                "google_submitted": google_submitted,
+                "meta_submitted": meta_submitted,
                 "spend": spend,
                 "cpa": cpa,
                 "target": c["target"],
@@ -851,6 +861,8 @@ def fetch_dsu_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
         return {
             "course": "Total",
             "submitted": total_submitted,
+            "google_submitted": sum(r["google_submitted"] for r in rows),
+            "meta_submitted": None,
             "spend": round(total_spend),
             "cpa": total_cpa,
             "target": total_target,

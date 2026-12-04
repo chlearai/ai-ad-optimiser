@@ -19,6 +19,26 @@ def google_row(campaign_id, day, cost_micros, name=""):
 
 
 class DsuSeasonReportTests(TestCase):
+    def test_submitted_applications_count_only_google_while_meta_is_pending(self):
+        def lead(source, student_source="", status="application submitted"):
+            return {"source": source, "student_source": student_source,
+                    "application_status": status, "course": "BBA"}
+
+        leads = [lead("GGL-BBA"), lead("Direct Traffic", "GGL_BBA"),
+                 lead("Programmatic"), lead("META-BBA"), lead("GGL-BBA", status="started")]
+        with (
+            patch.object(dsu_data, "_fetch_lsq_lead_details", return_value=leads),
+            patch.object(dsu_data, "_fetch_dsu_season_spend_by_course", return_value={"BBA": 114}),
+        ):
+            report = dsu_data.fetch_dsu_application_mis("2026-12-02", "2026-12-03")
+
+        bba = next(row for row in report["campus3_rows"] if row["course"] == "BBA")
+        for row in (bba, report["campus3_total"], report["grand_total"]):
+            self.assertEqual(row["google_submitted"], 2)
+            self.assertIsNone(row["meta_submitted"])
+            self.assertEqual(row["submitted"], 2)
+            self.assertEqual(row["cpa"], 57)
+
     def test_same_season_spend_reconciles_across_all_reports(self):
         campaign = SimpleNamespace(id=123, name="CHLEAR_DSU_BCA_Search", status=3)
         day = SimpleNamespace(date="2026-12-03")
