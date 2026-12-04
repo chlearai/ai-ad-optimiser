@@ -207,6 +207,7 @@
         let requestVersion = 0;
         let agent;
         let agents = [];
+        let projects = [];
         let selectedStatus = '';
         let listing;
         let filters;
@@ -341,21 +342,21 @@
             return row.client || 'Unassigned';
         }
 
-        function groupAgents(rows) {
-            const accounts = new Map();
+        function groupAgents(rows, visibleProjects = []) {
+            const accounts = new Map(visibleProjects.map(project => [project.id, { name: project.name, rows: [] }]));
             for (const row of rows) {
                 const key = accountGroupKey(row);
-                if (!accounts.has(key)) accounts.set(key, []);
-                accounts.get(key).push(row);
+                if (!accounts.has(key)) accounts.set(key, { name: key === 'other' ? 'Other (admin only)' : accountLabel(row, key), rows: [] });
+                accounts.get(key).rows.push(row);
             }
-            return Array.from(accounts, ([key, rows]) => {
+            return Array.from(accounts, ([key, { name, rows }]) => {
                 const counts = new Map();
                 for (const row of rows) counts.set(row.status, (counts.get(row.status) || 0) + 1);
                 const summary = [rows.length + (rows.length === 1 ? ' robo' : ' robos')];
                 for (const status of ['on_track', 'failing', 'missed', 'late', 'no_signal', 'paused']) {
                     if (counts.has(status)) summary.push(counts.get(status) + ' ' + labels[status].toLowerCase());
                 }
-                return { key: String(key), name: key === 'other' ? 'Other (admin only)' : accountLabel(rows[0], key),
+                return { key: String(key), name,
                     rows, summary: summary.join(' · '), problem: ['failing', 'missed', 'late'].some(status => counts.has(status)) };
             }).sort((a, b) => Number(a.key === 'other') - Number(b.key === 'other')
                 || Number(b.problem) - Number(a.problem) || a.name.localeCompare(b.name));
@@ -368,7 +369,10 @@
 
         function setAllAccounts(expanded) {
             expandedAccounts.clear();
-            if (expanded) for (const row of agents) expandedAccounts.add(String(accountGroupKey(row)));
+            if (expanded) {
+                for (const row of agents) expandedAccounts.add(String(accountGroupKey(row)));
+                for (const project of projects) expandedAccounts.add(String(project.id));
+            }
             for (const toggle of listing.querySelectorAll('.account-toggle')) showAccountRows(toggle, expanded);
         }
 
@@ -391,6 +395,9 @@
                 && (!filters.source.value || words(row.runs_on) === filters.source.value)
                 && (!query || (row.name + ' ' + accountLabel(row) + ' ' + (row.client || '') + ' ' + row.slug)
                     .toLocaleLowerCase().includes(query)));
+            const visibleProjects = projects.filter(project => !selectedStatus && !filters.type.value && !filters.source.value
+                && (!filters.client.value || project.name === filters.client.value)
+                && (!query || project.name.toLocaleLowerCase().includes(query)));
             function renderRow(row) {
                 const title = el('h2');
                 title.append(link('/mini-robos/' + encodeURIComponent(row.slug), row.name));
@@ -403,8 +410,10 @@
                         group('', el('span', 'Next run', 'label'), el('span', time(row.next_run)))),
                     group('stack compact', el('span', 'Last 14 expected runs', 'label'), timeline(row.slots)));
             }
-            listing.replaceChildren(...groupAgents(rows).map(account => {
-                const panel = group('stack compact', ...account.rows.map(renderRow));
+            const accounts = groupAgents(rows, visibleProjects);
+            listing.replaceChildren(...accounts.map(account => {
+                const panel = group('stack compact', ...(account.rows.length ? account.rows.map(renderRow)
+                    : [el('p', 'No robos yet.', 'muted')]));
                 panel.id = 'account-robos-' + account.key;
                 const toggle = el('button', null, 'account-toggle');
                 toggle.type = 'button';
@@ -423,7 +432,7 @@
                 });
                 return group('stack compact', toggle, panel);
             }));
-            if (!rows.length) listing.append(el('p', 'No agents match these filters.', 'muted'));
+            if (!accounts.length) listing.append(el('p', 'No agents match these filters.', 'muted'));
         }
 
         function home() {
@@ -453,8 +462,8 @@
             });
             async function refresh() {
                 try {
-                    ({ agents } = await api('/agents'));
-                    setOptions(filters.client, new Set(agents.map(row => accountLabel(row))));
+                    ({ agents, projects = [] } = await api('/agents'));
+                    setOptions(filters.client, new Set([...agents.map(row => accountLabel(row)), ...projects.map(project => project.name)]));
                     setOptions(filters.type, new Set(agents.map(row => words(row.type))));
                     setOptions(filters.source, new Set(agents.map(row => words(row.runs_on))));
                     renderList();

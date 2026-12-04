@@ -42,8 +42,12 @@ class MiniRobosApiTests(unittest.TestCase):
         with cls.sessions() as db:
             account = Account(name="Managed client", account_type=AccountType.META, external_id="local-fixture")
             db.add(account)
+            dsu = Account(name="DSU", account_type=AccountType.META, external_id="dsu-fixture")
+            dsi = Account(name="DSI", account_type=AccountType.META, external_id="dsi-fixture")
+            db.add_all([dsu, dsi])
             db.flush()
             cls.account_id = account.id
+            cls.dsu_id, cls.dsi_id = dsu.id, dsi.id
             roles = (("owner", "superadmin", False, False, False), ("admin", "admin", False, False, False), ("view", "user", True, False, True),
                      ("edit", "newuser", True, True, True), ("outside", "user", True, True, False),
                      ("edit_only", "user", False, True, True))
@@ -52,6 +56,8 @@ class MiniRobosApiTests(unittest.TestCase):
                            access_mini_robos=access, edit_mini_robos=edit)
                 if linked:
                     row.assigned_accounts.append(UserAccountAssignment(account_id=account.id))
+                if name == "view":
+                    row.assigned_accounts.append(UserAccountAssignment(account_id=dsu.id))
                 db.add(row)
             db.commit()
 
@@ -88,6 +94,16 @@ class MiniRobosApiTests(unittest.TestCase):
         self.assertEqual({row["slug"] for row in rows}, {"managed", "internal"})
         rows = self.client.get(ROOT + "/agents", headers=self.auth("view")).json()["agents"]
         self.assertEqual([row["slug"] for row in rows], ["managed"])
+
+    def test_dsu_and_dsi_projects_are_visible_before_robos_and_respect_account_access(self):
+        dsu = {"id": self.dsu_id, "name": "DSU"}
+        dsi = {"id": self.dsi_id, "name": "DSI"}
+        for user, expected in (("owner", [dsi, dsu]), ("admin", [dsi, dsu]),
+                               ("view", [dsu]), ("outside", [])):
+            with self.subTest(user=user):
+                data = self.client.get(ROOT + "/agents", headers=self.auth(user)).json()
+                self.assertEqual(data.get("projects"), expected)
+                self.assertFalse(any(row["account_id"] in (self.dsu_id, self.dsi_id) for row in data["agents"]))
 
     def test_admin_cannot_edit_robos_or_grant_the_tick(self):
         headers = self.auth("admin")

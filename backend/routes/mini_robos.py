@@ -304,7 +304,13 @@ def list_agents(db: Session = Depends(get_db), user=Depends(viewer)):
     agents = [summary(db, agent, name, now) for agent, name in scope(db, user).outerjoin(
         Account, Account.id == RoboAgent.account_id
     ).add_columns(Account.name)]
-    return {"agents": sorted(agents, key=lambda row: (service.STATUSES.index(row["status"]), row["name"].casefold()))}
+    projects = db.query(Account.id, Account.name).filter(Account.name.in_(("DSU", "DSI")))
+    if user.role not in ADMINS:
+        projects = projects.filter(Account.id.in_(user.assigned_account_ids()))
+    return {
+        "agents": sorted(agents, key=lambda row: (service.STATUSES.index(row["status"]), row["name"].casefold())),
+        "projects": [{"id": id_, "name": name} for id_, name in projects.order_by(Account.name, Account.id)],
+    }
 
 
 @router.get("/agents/{slug}")
