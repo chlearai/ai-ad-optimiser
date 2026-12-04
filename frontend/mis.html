@@ -354,6 +354,16 @@
             max-width: calc(50vw - 140px);
             display: inline-block;
         }
+        @media (max-width: 1240px) {
+            .report-tables-flex.dsu-course-tables {
+                flex-direction: column;
+            }
+            .report-tables-flex.dsu-course-tables > .report-container,
+            .dsu-course-tables .report-table-container {
+                width: 100%;
+                max-width: 100%;
+            }
+        }
 
         /* Status column standardized */
         .status-live { color: #059669; font-weight: 500; font-size: 12px; text-align: center; }
@@ -1347,13 +1357,12 @@
     function buildDSUReport(data) {
         const fmtMoney = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
         const fmtNum = (n) => Number(n || 0).toLocaleString('en-IN');
-        const renderDSUTable = (title, rows, total, headerRows) => {
-            const activeRows = rows.filter(r => (r.leads || 0) > 0 || (r.spend || 0) > 0);
-            const body = activeRows.map(r => {
+        const renderDSUTable = (rows, total, headerRows) => {
+            const body = rows.map(r => {
                 const leadVal = fmtNum(r.leads || 0);
                 const cplVal = (r.leads || 0) ? fmtMoney(r.cpl) : '<em class="dash">—</em>';
                 const spend = fmtMoney(r.spend || 0);
-                return `<tr><td>${escapeHtml(r.course)}</td><td class="text-right num">${leadVal}</td><td class="text-right num">${cplVal}</td><td class="text-right num">${spend}</td></tr>`;
+                return `<tr><td>${escapeHtml(r.course)}</td><td class="text-right num">${leadVal}</td><td class="text-right num">${cplVal}</td><td class="text-right num">${spend}</td><td class="text-right">—</td><td class="text-right num">${spend}</td></tr>`;
             }).join('');
             const totalCpl = total.leads ? fmtMoney(total.cpl) : '<em class="dash">—</em>';
             return `
@@ -1361,10 +1370,10 @@
                     <div class="report-table-container">
 <table class="dsu-table">
                         <thead>${headerRows}
-                            <tr><th>Course</th><th class="text-right num">Lead</th><th class="text-right num">CPL</th><th class="text-right">Spend ↓</th></tr>
+                            <tr><th>Course</th><th class="text-right num">Lead</th><th class="text-right num">CPL</th><th class="text-right">Google Spend</th><th class="text-right">Meta Spend</th><th class="text-right">Total Spend ↓</th></tr>
                         </thead>
                         <tbody>${body}
-                            <tr class="dsu-total-row"><td>TOTAL</td><td class="text-right num">${fmtNum(total.leads)}</td><td class="text-right num">${totalCpl}</td><td class="text-right num">${fmtMoney(total.spend)}</td></tr>
+                            <tr class="dsu-total-row"><td>TOTAL</td><td class="text-right num">${fmtNum(total.leads)}</td><td class="text-right num">${totalCpl}</td><td class="text-right num">${fmtMoney(total.spend)}</td><td class="text-right">—</td><td class="text-right num">${fmtMoney(total.spend)}</td></tr>
                         </tbody>
                     </table>
                 
@@ -1373,34 +1382,10 @@
             `;
         };
 
-        const renderTable = (title, subtitle, rows, total) => {
-            const body = rows.map(r => {
-                const leadVal = fmtNum(r.leads || 0);
-                const cplVal = (r.leads || 0) ? fmtMoney(r.cpl) : '<em class="dash">—</em>';
-                const spend = fmtMoney(r.spend || 0);
-                return `<tr><td>${escapeHtml(r.course)}</td><td class="text-right num">${leadVal}</td><td class="text-right num">${cplVal}</td><td class="text-right num">${spend}</td></tr>`;
-            }).join('');
-            const totalCpl = total.leads ? fmtMoney(total.cpl) : '<em class="dash">—</em>';
-            return `
-                <div class="report-container" style="text-align:center;margin-bottom:0">
-                    <div style="font-family:'DM Sans',sans-serif;font-size:12px;font-weight:500;color:var(--color-text-muted);letter-spacing:0.04em">${subtitle}</div>
-                    <div style="font-family:'DM Sans',sans-serif;font-size:15px;font-weight:700;color:var(--color-text-primary);margin-top:4px">${title}</div>
-                    <div style="font-family:'DM Sans',sans-serif;font-size:12px;color:var(--color-accent);margin-top:4px">MIS</div>
-                </div>
-                <div class="report-table-container">
-<table class="dsu-table">
-                    <thead><tr><th>Course</th><th class="text-right num">Lead</th><th class="text-right num">CPL</th><th class="text-right">Spend ↓</th></tr></thead>
-                    <tbody>${body}
-                        <tr class="dsu-total-row">
-                            <td>TOTAL</td><td class="text-right num">${fmtNum(total.leads)}</td><td class="text-right num">${totalCpl}</td><td class="text-right num">${fmtMoney(total.spend)}</td>
-                        </tr>
-                    </tbody>
-                </table>
-            
-</div>
-`;
-        };
-
+        dsuT1Range.start = data.t1_start || dsuT1Range.start;
+        dsuT1Range.end = data.t1_end || dsuT1Range.end;
+        dsuT2Range.start = data.t2_start || dsuT2Range.start;
+        dsuT2Range.end = data.t2_end || dsuT2Range.end;
         const d = data.daily;
         const c = data.cumulative;
 
@@ -1493,13 +1478,13 @@
             ? `${formatHeaderDate(dsuT1Range.start)} — ${formatHeaderDate(dsuT1Range.end)}`
             : (dsuT1Range.preset === 'today' ? `Today: ${formatHeaderDate(dsuT1Range.start)}` : formatHeaderDate(dsuT1Range.start));
         const t1Header = `
-            <tr><th colspan="4" class="dsu-mis-row">${t1DateLabel}</th></tr>
+            <tr><th colspan="6" class="dsu-mis-row">${t1DateLabel}</th></tr>
         `;
         const t1Controls = `
             <div class="report-controls-row">${dsuT1DateSelector()}</div>
         `;
         const t2Header = `
-            <tr><th colspan="4" class="dsu-mis-row">${['custom', 'inception'].includes(dsuT2Range.preset) ? `${formatHeaderDate(dsuT2Range.start)} — ${formatHeaderDate(dsuT2Range.end)}` : formatHeaderDate(dsuT2Range.end)}</th></tr>
+            <tr><th colspan="6" class="dsu-mis-row">${['custom', 'inception'].includes(dsuT2Range.preset) ? `${formatHeaderDate(dsuT2Range.start)} — ${formatHeaderDate(dsuT2Range.end)}` : formatHeaderDate(dsuT2Range.end)}</th></tr>
         `;
         const t2Controls = `
             <div class="report-controls-row">${dsuT2DateSelector()}</div>
@@ -1511,14 +1496,15 @@
                 <div class="card-header">
                     <div class="report-title">DSU Course Performance Report</div>
                 </div>
-                <div class="report-tables-flex" style="gap:16px">
+                <p>Meta reporting pending.</p>
+                <div class="report-tables-flex dsu-course-tables" style="gap:16px">
                     <div class="report-container" style="padding:0;box-shadow:none;overflow:visible">
                         ${t1Controls}
-                        ${renderDSUTable(d.title, d.rows, d.total, t1Header)}
+                        ${renderDSUTable(d.rows, d.total, t1Header)}
                     </div>
                     <div class="report-container" style="padding:0;box-shadow:none;overflow:visible">
                         ${t2Controls}
-                        ${renderDSUTable(c.title, c.rows, c.total, t2Header)}
+                        ${renderDSUTable(c.rows, c.total, t2Header)}
                     </div>
                 </div>
                 <div style="margin-top:16px;display:flex;gap:.75rem;justify-content:flex-end">
@@ -1587,27 +1573,25 @@
     function buildDSUTable4(data) {
         const fmtMoney = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
         const fmtNum = (n) => Number(n || 0).toLocaleString('en-IN');
-
-        const renderSection = (label, rows, total) => {
-            const body = rows.map(r => {
-                const submitted = fmtNum(r.submitted || 0);
-                const cpa = (r.submitted || 0) ? fmtMoney(r.cpa) : '<em class="dash">—</em>';
-                const spend = fmtMoney(r.spend || 0);
-                const target = fmtNum(r.target || 0);
-                return `<tr><td>${escapeHtml(r.course)}</td><td class="text-right num">${submitted}</td><td class="text-right num">${cpa}</td><td class="text-right num">${spend}</td><td class="text-right num">${target}</td></tr>`;
-            }).join('');
-            const totalCpa = total.submitted ? fmtMoney(total.cpa) : '<em class="dash">—</em>';
-            const totalSubmitted = fmtNum(total.submitted || 0);
-            return `
-                <tr class="dsu-section-row"><td colspan="5">${escapeHtml(label)}</td></tr>
-                ${body}
-                <tr class="dsu-total-row"><td>${total.course}</td><td class="text-right num">${totalSubmitted}</td><td class="text-right num">${totalCpa}</td><td class="text-right num">${fmtMoney(total.spend)}</td><td class="text-right num">${fmtNum(total.target || 0)}</td></tr>
-            `;
+        const renderRow = (r, css = '') => {
+            const cpa = r.submitted ? fmtMoney(r.cpa) : '—';
+            const spend = fmtMoney(r.spend);
+            return `<tr class="${css}">
+                <td>${escapeHtml(r.course)}</td>
+                <td class="text-right num">${fmtNum(r.submitted)}</td>
+                <td class="text-right">—</td>
+                <td class="text-right num">${cpa}</td>
+                <td class="text-right num">${spend}</td>
+                <td class="text-right">—</td>
+                <td class="text-right num">${spend}</td>
+                <td class="text-right num">${r.target ? fmtNum(r.target) : '—'}</td>
+            </tr>`;
         };
-
-        const gt = data.grand_total;
-        const gtCpa = gt.submitted ? fmtMoney(gt.cpa) : '<em class="dash">—</em>';
-        const gtSubmitted = fmtNum(gt.submitted || 0);
+        const renderSection = (label, rows, total) => `
+            <tr class="dsu-section-row"><td colspan="8">${escapeHtml(label)}</td></tr>
+            ${rows.map(row => renderRow(row)).join('')}
+            ${total ? renderRow(total, 'dsu-total-row') : ''}
+        `;
 
         $('reportContent').innerHTML = `
             ${dsuTabBar()}
@@ -1615,18 +1599,23 @@
                 <div class="card-header" style="margin-bottom:0.5rem;">
                     <div class="report-title" style="font-size:0.9rem;">Applications by Campus/Program</div>
                 </div>
-                <p>2027–28 planning targets for submitted applications</p>
+                <p>2027–28 planning targets for submitted applications. Meta reporting pending.</p>
+                ${dsuFinanceSpendPeriod(data)}
                 <div class="report-table-container">
-<table class="dsu-table">
-                    <thead><tr><th>Course</th><th class="text-right num">Apps</th><th class="text-right num">CPA</th><th class="text-right num">Spend</th><th class="text-right num">Planning Target</th></tr></thead>
-                    <tbody>
-                        ${renderSection('CAMPUS - 4 PROGRAMMES', data.campus4_rows, data.campus4_total)}
-                        ${renderSection('CAMPUS - 3 PROGRAMMES', data.campus3_rows, data.campus3_total)}
-                        <tr class="dsu-grand-row"><td>${gt.course}</td><td class="text-right num">${gtSubmitted}</td><td class="text-right num">${gtCpa}</td><td class="text-right num">${fmtMoney(gt.spend)}</td><td class="text-right num">${fmtNum(gt.target || 0)}</td></tr>
-                    </tbody>
-                </table>
-                
-</div>
+                    <table class="dsu-table">
+                        <thead><tr>
+                            <th>Course</th><th class="text-right">Submitted Apps</th><th class="text-right">Meta Apps</th>
+                            <th class="text-right">CPA</th><th class="text-right">Google Spend</th><th class="text-right">Meta Spend</th>
+                            <th class="text-right">Total Spend</th><th class="text-right">Planning Target</th>
+                        </tr></thead>
+                        <tbody>
+                            ${renderSection('CAMPUS - 4 PROGRAMMES', data.campus4_rows, data.campus4_total)}
+                            ${renderSection('CAMPUS - 3 PROGRAMMES', data.campus3_rows, data.campus3_total)}
+                            ${data.other_rows?.length ? renderSection('SPEND WITHOUT A CAMPUS ASSIGNMENT', data.other_rows) : ''}
+                            ${renderRow(data.grand_total, 'dsu-grand-row')}
+                        </tbody>
+                    </table>
+                </div>
             </div>
         `;
     }
@@ -1647,27 +1636,24 @@
     function buildDSUTable5(data) {
         const fmtMoney = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
         const negClass = (n) => (n || 0) < 0 ? 'negative' : '';
-
-        const renderSection = (label, rows, total) => {
-            const sectionBody = rows.map(r => {
-                const statusClass = r.status === 'Live' ? 'status-live' : (r.status === 'Paused' ? 'status-paused' : '');
-                return `<tr>
-                    <td>${escapeHtml(r.course)}</td>
-                    <td class="text-center ${statusClass}">${escapeHtml(r.status)}</td>
-                    <td></td>
-                    <td class="text-right ${negClass(r.spend)} num">${fmtMoney(r.spend)}</td>
-                    <td></td>
-                </tr>`;
-            }).join('');
-
-            return `
-                <tr class="dsu-section-row"><td colspan="5">${escapeHtml(label)}</td></tr>
-                ${sectionBody}
-                <tr class="dsu-total-row"><td>${total.course}</td><td></td><td class="text-right num">${fmtMoney(total.budget)}</td><td class="text-right num">${fmtMoney(total.spend)}</td><td class="text-right ${negClass(total.remaining)} num">${fmtMoney(total.remaining)}</td></tr>
-            `;
+        const renderRow = (r, css = '') => {
+            const statusClass = r.status === 'Live' ? 'status-live' : (r.status === 'Paused' ? 'status-paused' : '');
+            return `<tr class="${css}">
+                <td>${escapeHtml(r.course)}</td>
+                <td class="text-center ${statusClass}">${escapeHtml(r.status || '')}</td>
+                <td class="text-center">—</td>
+                <td class="text-right ${negClass(r.spend)} num">${fmtMoney(r.spend)}</td>
+                <td class="text-right">—</td>
+                <td class="text-right ${negClass(r.spend)} num">${fmtMoney(r.spend)}</td>
+                <td class="text-right num">${r.budget == null ? '' : fmtMoney(r.budget)}</td>
+                <td class="text-right ${negClass(r.remaining)} num">${r.remaining == null ? '' : fmtMoney(r.remaining)}</td>
+            </tr>`;
         };
-
-        const gt = data.grand_total;
+        const renderSection = (label, rows, total) => `
+            <tr class="dsu-section-row"><td colspan="8">${escapeHtml(label)}</td></tr>
+            ${rows.map(row => renderRow(row)).join('')}
+            ${total ? renderRow(total, 'dsu-total-row') : ''}
+        `;
 
         $('reportContent').innerHTML = `
             ${dsuTabBar()}
@@ -1676,17 +1662,22 @@
                     <div class="report-title" style="font-size:0.9rem;">Budget by Campus/Program</div>
                 </div>
                 ${dsuFinanceSpendPeriod(data)}
+                <p>Meta reporting pending.</p>
                 <div class="report-table-container">
-<table class="dsu-table">
-                    <thead><tr><th>Course</th><th class="text-center" title="Live means at least one Google Ads campaign is enabled for the course.">Status</th><th class="text-right num">Campus Budget</th><th class="text-right num">Google Spend</th><th class="text-right num">Campus Remaining</th></tr></thead>
-                    <tbody>
-                        ${renderSection('CAMPUS - 4 PROGRAMMES', data.campus4_rows, data.campus4_total)}
-                        ${renderSection('CAMPUS - 3 PROGRAMMES', data.campus3_rows, data.campus3_total)}
-                        <tr class="dsu-grand-row"><td>${gt.course}</td><td></td><td class="text-right num">${fmtMoney(gt.budget)}</td><td class="text-right num">${fmtMoney(gt.spend)}</td><td class="text-right ${negClass(gt.remaining)} num">${fmtMoney(gt.remaining)}</td></tr>
-                    </tbody>
-                </table>
-                
-</div>
+                    <table class="dsu-table">
+                        <thead><tr>
+                            <th>Course</th><th class="text-center" title="Live means at least one Google Ads campaign is enabled for the course.">Google Status</th>
+                            <th class="text-center">Meta Status</th><th class="text-right">Google Spend</th><th class="text-right">Meta Spend</th>
+                            <th class="text-right">Total Spend</th><th class="text-right">Campus Budget</th><th class="text-right">Campus Remaining</th>
+                        </tr></thead>
+                        <tbody>
+                            ${renderSection('CAMPUS - 4 PROGRAMMES', data.campus4_rows, data.campus4_total)}
+                            ${renderSection('CAMPUS - 3 PROGRAMMES', data.campus3_rows, data.campus3_total)}
+                            ${data.other_rows?.length ? renderSection('SPEND WITHOUT A CAMPUS ASSIGNMENT', data.other_rows) : ''}
+                            ${renderRow(data.grand_total, 'dsu-grand-row')}
+                        </tbody>
+                    </table>
+                </div>
             </div>
         `;
     }

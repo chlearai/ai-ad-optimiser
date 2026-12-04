@@ -181,8 +181,9 @@ def _get_dsu_google_ads_service():
     return GoogleAdsClient.load_from_dict(client_dict).get_service("GoogleAdsService")
 
 
-def _dsu_season_campaign_filter() -> str:
-    return "campaign.id IN (" + ", ".join(map(str, DSU_SEASON_CAMPAIGNS)) + ")"
+def _dsu_google_campaign_course(campaign) -> Optional[str]:
+    course = DSU_SEASON_CAMPAIGNS.get(campaign.id) or _map_campaign_to_course(campaign.name)
+    return "B.Tech" if course == "DSAT" else course
 
 
 def _fetch_google_ads_campaign_status() -> Optional[Dict[str, str]]:
@@ -192,9 +193,7 @@ def _fetch_google_ads_campaign_status() -> Optional[Dict[str, str]]:
         query = "SELECT campaign.id, campaign.name, campaign.status FROM campaign"
         status_by_course = {}
         for row in service.search(customer_id=DSU_GOOGLE_CUSTOMER_ID, query=query):
-            course = DSU_SEASON_CAMPAIGNS.get(row.campaign.id) or _map_campaign_to_course(row.campaign.name)
-            if course == "DSAT":
-                course = "B.Tech"
+            course = _dsu_google_campaign_course(row.campaign)
             if not course:
                 continue
             status = str(row.campaign.status).upper()
@@ -539,6 +538,9 @@ def fetch_dsu_daily_range(start_date: str, end_date: str) -> List[Dict[str, Any]
     All campaigns (enabled, paused, or otherwise) are included in spend.
     Returns list of {course, leads, cpl, spend} sorted by spend desc.
     Only courses with leads > 0 or spend > 0 are included."""
+    if end_date >= DSU_SEASON_START:
+        return _fetch_dsu_season_performance(start_date, end_date)
+
     spend_data = _fetch_google_ads_spend_safe(start_date, end_date, live_only=False)
     lead_data = _fetch_lsq_leads(start_date, end_date, account_id=1)
 
@@ -806,8 +808,9 @@ CAMPUS3_COURSES = [
 
 
 def fetch_dsu_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
-    """Fetch Application Submitted and CPA by Campus/Program (Table 4).
-    Uses LeadSquared for submitted counts + cumulative spend (legacy + live API)."""
+    """Report LeadSquared submissions and Google Ads spend by campus and program."""
+    if end_date >= DSU_SEASON_START:
+        start_date = max(start_date, DSU_SEASON_START)
     leads = _fetch_lsq_lead_details(start_date, end_date, account_id=1)
 
     submitted_counts = defaultdict(int)
@@ -819,18 +822,17 @@ def fetch_dsu_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
                 course = "B.Tech"
             submitted_counts[course] += 1
 
-    # Use cumulative spend (legacy + live API) for consistency with Table 2
-    cumulative_rows = fetch_dsu_cumulative_range(start_date, end_date)
-    spend_data = {r["course"]: r["spend"] for r in cumulative_rows}
-
-    def get_spend(key):
-        return round(spend_data.get(key, 0))
+    if end_date >= DSU_SEASON_START:
+        spend_data = _fetch_dsu_season_spend_by_course(start_date, end_date)
+    else:
+        cumulative_rows = fetch_dsu_cumulative_range(start_date, end_date)
+        spend_data = {row["course"]: row["spend"] for row in cumulative_rows}
 
     def build_rows(course_list):
         rows = []
         for c in course_list:
             submitted = submitted_counts.get(c["key"], 0)
-            spend = get_spend(c["key"])
+            spend = spend_data.get(c["key"], 0)
             cpa = round(spend / submitted) if submitted > 0 else 0
             rows.append({
                 "course": c["display"],
@@ -849,30 +851,26 @@ def fetch_dsu_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
         return {
             "course": "Total",
             "submitted": total_submitted,
-            "spend": total_spend,
+            "spend": round(total_spend),
             "cpa": total_cpa,
             "target": total_target,
         }
 
     campus4_rows = build_rows(CAMPUS4_COURSES)
     campus3_rows = build_rows(CAMPUS3_COURSES)
+    other_rows = build_rows(_dsu_programs_without_campus(spend_data))
     campus4_total = build_total(campus4_rows)
     campus3_total = build_total(campus3_rows)
 
-    grand_submitted = campus4_total["submitted"] + campus3_total["submitted"]
-    grand_spend = campus4_total["spend"] + campus3_total["spend"]
-    grand_cpa = round(grand_spend / grand_submitted) if grand_submitted > 0 else 0
-    grand_target = campus4_total["target"] + campus3_total["target"]
-
-    grand_total = {
-        "course": "GRAND TOTAL",
-        "submitted": grand_submitted,
-        "spend": grand_spend,
-        "cpa": grand_cpa,
-        "target": grand_target,
-    }
+    grand_total = build_total(campus4_rows + campus3_rows + other_rows)
+    grand_total["course"] = "GRAND TOTAL"
+    for row in campus4_rows + campus3_rows + other_rows:
+        row["spend"] = round(row["spend"])
 
     return {
+        "spend_start": start_date,
+        "spend_end": end_date,
+        "other_rows": other_rows,
         "campus4_rows": campus4_rows,
         "campus3_rows": campus3_rows,
         "campus4_total": campus4_total,
@@ -887,9 +885,7 @@ def fetch_dsu_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
 
 def fetch_dsu_budget_mis(start_date: str, end_date: str, db_session=None) -> Dict[str, Any]:
     """Report current-season Google spend and receipts by campus and program."""
-    spend_data = defaultdict(float)
-    for _, course, spend in _fetch_dsu_season_daily_spend(start_date, end_date):
-        spend_data[course] += spend
+    spend_data = _fetch_dsu_season_spend_by_course(start_date, end_date)
 
     live_status_by_course = _fetch_google_ads_campaign_status()
     budget_by_campus = defaultdict(float)
@@ -919,10 +915,13 @@ def fetch_dsu_budget_mis(start_date: str, end_date: str, db_session=None) -> Dic
     campus4_rows = build_rows(campus4_courses)
     campus3_rows = build_rows(campus3_courses)
 
-    campus4_spend = sum(spend_data[c["key"]] for c in campus4_courses)
-    campus3_spend = sum(spend_data[c["key"]] for c in campus3_courses)
+    campus4_spend = sum(spend_data.get(c["key"], 0) for c in campus4_courses)
+    campus3_spend = sum(spend_data.get(c["key"], 0) for c in campus3_courses)
+    other_rows = build_rows(_dsu_programs_without_campus(spend_data))
+    total_spend = round(sum(spend_data.values()))
 
     return {
+        "other_rows": other_rows,
         "spend_start": max(start_date, DSU_SEASON_START),
         "spend_end": end_date,
         "campus4_rows": campus4_rows,
@@ -942,8 +941,8 @@ def fetch_dsu_budget_mis(start_date: str, end_date: str, db_session=None) -> Dic
         "grand_total": {
             "course": "GRAND TOTAL",
             "budget": round(campus4_budget + campus3_budget),
-            "spend": round(campus4_spend + campus3_spend),
-            "remaining": round(campus4_budget + campus3_budget) - round(campus4_spend + campus3_spend),
+            "spend": total_spend,
+            "remaining": round(campus4_budget + campus3_budget) - total_spend,
         },
     }
 
@@ -987,25 +986,24 @@ GST_MULTIPLIER = 1.18
 
 
 def _fetch_dsu_season_daily_spend(start_date: str, end_date: str) -> List[tuple[str, str, float]]:
-    """Fetch GST-inclusive daily spend for the configured season campaigns."""
+    """Fetch GST-inclusive daily spend for current-season DSU campaigns."""
     start_date = max(date.fromisoformat(start_date).isoformat(), DSU_SEASON_START)
     end_date = date.fromisoformat(end_date).isoformat()
     if end_date < start_date:
         return []
 
     query = f"""
-        SELECT campaign.id, segments.date, metrics.cost_micros
+        SELECT campaign.id, campaign.name, segments.date, metrics.cost_micros
         FROM campaign
         WHERE segments.date BETWEEN '{start_date}' AND '{end_date}'
-          AND {_dsu_season_campaign_filter()}
     """
     spend_rows = []
     try:
         service = _get_dsu_google_ads_service()
         for row in service.search(customer_id=DSU_GOOGLE_CUSTOMER_ID, query=query):
-            course = DSU_SEASON_CAMPAIGNS.get(row.campaign.id)
             day = str(row.segments.date)
-            if course and start_date <= day <= end_date and row.metrics.cost_micros:
+            if start_date <= day <= end_date and row.metrics.cost_micros:
+                course = _dsu_google_campaign_course(row.campaign) or "Unmapped campaigns"
                 spend = row.metrics.cost_micros / 1_000_000
                 if day >= DSU_GST_TRANSITION_DATE:
                     spend *= GST_MULTIPLIER
@@ -1014,6 +1012,38 @@ def _fetch_dsu_season_daily_spend(start_date: str, end_date: str) -> List[tuple[
         logger.exception("DSU season Google Ads spend could not be loaded")
         raise DsuSeasonSpendUnavailable("Unable to load DSU Google Ads spend. Try again shortly.") from exc
     return spend_rows
+
+
+def _fetch_dsu_season_spend_by_course(start_date: str, end_date: str) -> Dict[str, float]:
+    totals = defaultdict(float)
+    for _, course, spend in _fetch_dsu_season_daily_spend(start_date, end_date):
+        totals[course] += spend
+    return dict(totals)
+
+
+def _fetch_dsu_season_performance(start_date: str, end_date: str) -> List[Dict[str, Any]]:
+    start_date = max(start_date, DSU_SEASON_START)
+    spend = _fetch_dsu_season_spend_by_course(start_date, end_date)
+    leads = _fetch_lsq_leads(start_date, end_date, account_id=1)
+    rows = []
+    for course in spend.keys() | leads.keys():
+        amount = spend.get(course, 0)
+        count = leads.get(course, 0)
+        if amount or count:
+            rows.append({
+                "course": course, "leads": count, "spend": amount,
+                "cpl": round(amount / count) if count else None,
+            })
+    return sorted(rows, key=lambda row: (-row["spend"], row["course"]))
+
+
+def _dsu_programs_without_campus(spend_data: Dict[str, float]) -> List[Dict[str, Any]]:
+    campus_courses = {course["key"] for course in CAMPUS4_COURSES + CAMPUS3_COURSES}
+    return [
+        {"key": course, "display": course, "target": 0}
+        for course in sorted(spend_data.keys() - campus_courses)
+        if spend_data[course]
+    ]
 
 
 def _dsu_season_budget_entries(db_session):
@@ -1224,6 +1254,9 @@ def fetch_dsu_cumulative_range(start_date: str, end_date: str) -> List[Dict[str,
 
     Returns list of {course, leads, cpl, spend} sorted by spend desc.
     Only courses with spend > 0 or leads > 0 are included."""
+    if end_date >= DSU_SEASON_START:
+        return _fetch_dsu_season_performance(start_date, end_date)
+
     from datetime import date as date_type
 
     yesterday = (date_type.today() - __import__('datetime').timedelta(days=1)).isoformat()

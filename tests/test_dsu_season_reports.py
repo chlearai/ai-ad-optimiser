@@ -10,15 +10,59 @@ from backend.db.models import DsuBudgetEntry, DsuMonthlySpendFixed
 from backend.services import dsu_data
 
 
-def google_row(campaign_id, day, cost_micros):
+def google_row(campaign_id, day, cost_micros, name=""):
     return SimpleNamespace(
-        campaign=SimpleNamespace(id=campaign_id, status=2),
+        campaign=SimpleNamespace(id=campaign_id, status=2, name=name),
         segments=SimpleNamespace(date=day),
         metrics=SimpleNamespace(cost_micros=cost_micros),
     )
 
 
 class DsuSeasonReportTests(TestCase):
+    def test_same_season_spend_reconciles_across_all_reports(self):
+        campaign = SimpleNamespace(id=123, name="CHLEAR_DSU_BCA_Search", status=3)
+        day = SimpleNamespace(date="2026-12-03")
+        cost = SimpleNamespace(cost_micros=200_000_000)
+        rows = [google_row(24524607080, "2026-12-02", 96_250_000),
+                SimpleNamespace(campaign=campaign, segments=day, metrics=cost)]
+        ads = SimpleNamespace(search=lambda **_: rows)
+        with (
+            patch.object(dsu_data, "_get_dsu_google_ads_service", return_value=ads),
+            patch.object(dsu_data, "_dsu_report_today", return_value=date(2026, 12, 4)),
+            patch.object(dsu_data, "_fetch_lsq_leads", return_value={}),
+            patch.object(dsu_data, "_fetch_lsq_lead_details", return_value=[]),
+            patch.object(dsu_data, "_fetch_google_ads_spend_safe", return_value={"BBA": 999}),
+            patch.object(dsu_data, "_fetch_legacy_spend", return_value={"B.Com": 999}),
+        ):
+            start, end = "2026-12-02", "2026-12-03"
+            daily = dsu_data.fetch_dsu_daily_range(start, end)
+            cumulative = dsu_data.fetch_dsu_cumulative_range(start, end)
+            applications = dsu_data.fetch_dsu_application_mis(start, end)
+            budget = dsu_data.fetch_dsu_budget_mis(start, end)
+            monthly = dsu_data.fetch_dsu_monthly_summary()
+
+        self.assertEqual(round(sum(row["spend"] for row in daily)), 350)
+        self.assertEqual(round(sum(row["spend"] for row in cumulative)), 350)
+        self.assertEqual(applications["grand_total"]["spend"], 350)
+        self.assertEqual(budget["grand_total"]["spend"], 350)
+        self.assertEqual(monthly["grand_total"]["google_spend"], 350)
+
+    def test_spend_without_a_campus_is_visible_in_the_grand_total(self):
+        rows = [google_row(123, "2026-12-03", 100_000_000, "DSU B.Pharm"),
+                google_row(456, "2026-12-03", 50_000_000, "DSU General Awareness")]
+        ads = SimpleNamespace(search=lambda **_: rows)
+        with (
+            patch.object(dsu_data, "_get_dsu_google_ads_service", return_value=ads),
+            patch.object(dsu_data, "_fetch_lsq_lead_details", return_value=[]),
+        ):
+            budget = dsu_data.fetch_dsu_budget_mis("2026-12-02", "2026-12-03")
+            applications = dsu_data.fetch_dsu_application_mis("2026-12-02", "2026-12-03")
+
+        for report in (budget, applications):
+            self.assertEqual(report["grand_total"]["spend"], 177)
+            self.assertEqual({row["course"]: row["spend"] for row in report["other_rows"]},
+                             {"B.Pharm": 118, "Unmapped campaigns": 59})
+
     def test_budget_status_includes_enabled_campaigns_without_spend(self):
         def search(*, customer_id, query):
             if "metrics.cost_micros" in query:
@@ -50,7 +94,7 @@ class DsuSeasonReportTests(TestCase):
     def test_application_targets_roll_up_by_campus(self):
         with (
             patch.object(dsu_data, "_fetch_lsq_lead_details", return_value=[]),
-            patch.object(dsu_data, "fetch_dsu_cumulative_range", return_value=[]),
+            patch.object(dsu_data, "_fetch_dsu_season_spend_by_course", return_value={}),
         ):
             report = dsu_data.fetch_dsu_application_mis("2026-12-02", "2026-12-02")
 
@@ -68,7 +112,7 @@ class DsuSeasonReportTests(TestCase):
         rows = [
             google_row(bcom_id, "2026-12-01", 900_000_000),
             google_row(bcom_id, "2026-12-02", 96_250_000),
-            google_row(24532121515, "2026-12-02", 500_000_000),
+            google_row(24532121515, "2026-12-01", 500_000_000, "DSU_BBA_Search"),
         ]
         queries = []
 
@@ -107,7 +151,7 @@ class DsuSeasonReportTests(TestCase):
         self.assertEqual(len(spend_queries), 2)
         for query in spend_queries:
             self.assertIn("BETWEEN '2026-12-02' AND '2026-12-02'", query)
-            self.assertIn("campaign.id IN (24524607080)", query)
+            self.assertNotIn("campaign.id IN", query)
 
     def test_empty_month_uses_season_start_as_first_date(self):
         with (

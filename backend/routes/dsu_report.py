@@ -38,7 +38,7 @@ def _fmt_inr(n):
 def _pdf_in(n):
     if n is None:
         return "No Leads"
-    return "₹" + str(int(round(n)))
+    return f"INR {round(n):,}"
 
 
 def _pdf_num(n):
@@ -71,13 +71,11 @@ def dsu_performance(
     db: Session = Depends(get_db),
     user=Depends(get_current_user_required),
 ):
-    from datetime import date, timedelta
-
     account = db.query(Account).filter(Account.name == "DSU").first()
     if not account:
         raise HTTPException(status_code=404, detail="DSU account not found")
 
-    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    yesterday = dsu_season_spend_end()
 
     # Table 1 date range — default to yesterday
     t1_start_date = t1_start or yesterday
@@ -85,31 +83,41 @@ def dsu_performance(
 
     # The inception range includes launch day before a previous-day report exists.
     t2_start_date = t2_start or DSU_INCEPTION
-    t2_end_date = t2_end or (max(yesterday, DSU_INCEPTION) if not t2_start else yesterday)
+    t2_end_date = t2_end or yesterday
 
-    daily_raw = fetch_dsu_daily_range(t1_start_date, t1_end_date)
-    # GST is already applied per-day inside _fetch_google_ads_spend.
-    # No additional GST application needed here.
+    try:
+        for day in (t1_start_date, t1_end_date, t2_start_date, t2_end_date):
+            if date.fromisoformat(day).isoformat() != day:
+                raise ValueError
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Use YYYY-MM-DD for report dates.") from exc
+    if t1_end_date >= DSU_INCEPTION:
+        t1_start_date = max(t1_start_date, DSU_INCEPTION)
+    if t2_end_date >= DSU_INCEPTION:
+        t2_start_date = max(t2_start_date, DSU_INCEPTION)
+
+    try:
+        daily_raw = fetch_dsu_daily_range(t1_start_date, t1_end_date)
+        cumulative_raw = fetch_dsu_cumulative_range(t2_start_date, t2_end_date)
+    except DsuSeasonSpendUnavailable as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     daily = [
         {
             "course": r["course"],
             "leads": r["leads"],
             "cpl": r["cpl"],
-            "spend": r["spend"],
+            "spend": round(r["spend"]),
             "has_gst": t1_end_date >= DSU_GST_TRANSITION,
         }
         for r in daily_raw
     ]
 
-    cumulative_raw = fetch_dsu_cumulative_range(t2_start_date, t2_end_date)
-    # GST is already applied per-day inside _fetch_google_ads_spend for the live
-    # portion, and legacy spend has no GST. So we do NOT apply GST again here.
     cumulative = [
         {
             "course": r["course"],
             "leads": r["leads"],
             "cpl": r["cpl"],
-            "spend": r["spend"],
+            "spend": round(r["spend"]),
         }
         for r in cumulative_raw
     ]
@@ -120,13 +128,13 @@ def dsu_performance(
 
     daily_total = {
         "leads": sum(r["leads"] for r in daily),
-        "spend": sum(r["spend"] for r in daily),
+        "spend": round(sum(r["spend"] for r in daily_raw)),
     }
     daily_total["cpl"] = round(daily_total["spend"] / daily_total["leads"]) if daily_total["leads"] else 0
 
     cum_total = {
         "leads": sum(r["leads"] for r in cumulative),
-        "spend": sum(r["spend"] for r in cumulative),
+        "spend": round(sum(r["spend"] for r in cumulative_raw)),
     }
     cum_total["cpl"] = round(cum_total["spend"] / cum_total["leads"]) if cum_total["leads"] else 0
 
@@ -242,14 +250,17 @@ def dsu_performance_pdf(
     elements.append(Paragraph(data["gst_note"], note_style))
     elements.append(Spacer(1, 0.3 * cm))
 
-    table_data = [["Course", "Leads", "CPL", "Spend"]]
+    table_data = [["Course", "Leads", "CPL", "Google Spend", "Meta Spend", "Total Spend"]]
     for r in rows:
         cpl = _pdf_in(r["cpl"]) if r["leads"] else "No Leads"
-        table_data.append([r["course"], _pdf_num(r["leads"]), cpl, _pdf_in(r["spend"])])
+        spend = _pdf_in(r["spend"])
+        table_data.append([r["course"], _pdf_num(r["leads"]), cpl, spend, "-", spend])
     total_cpl = _pdf_in(total["cpl"]) if total["leads"] else "No Leads"
-    table_data.append(["TOTAL", _pdf_num(total["leads"]), total_cpl, _pdf_in(total["spend"])])
+    spend = _pdf_in(total["spend"])
+    table_data.append(["TOTAL", _pdf_num(total["leads"]), total_cpl, spend, "-", spend])
 
-    t = Table(table_data, colWidths=[9 * cm, 3 * cm, 3.5 * cm, 4 * cm])
+    elements.append(Paragraph("Meta reporting pending.", note_style))
+    t = Table(table_data, colWidths=[5.1 * cm, 1.4 * cm, 2.7 * cm, 2.9 * cm, 2.6 * cm, 2.8 * cm])
     t.setStyle(
         TableStyle(
             [
@@ -335,17 +346,18 @@ def dsu_lead_pivot(
 
 @router.get("/dsu/application-mis")
 def dsu_application_mis(
-    start_date: str = Query(None, description="Start date (default: inception)"),
-    end_date: str = Query(None, description="End date (default: yesterday)"),
+    start_date: Optional[date] = Query(None, description="Start date (default: inception)"),
+    end_date: Optional[date] = Query(None, description="End date (default: yesterday in India)"),
     db: Session = Depends(get_db),
     user=Depends(get_current_user_required),
 ):
     """DSU Table 4: Application Submitted and CPA by Campus/Program."""
-    from datetime import date, timedelta
-    s = start_date or DSU_INCEPTION
-    yesterday = (date.today() - timedelta(days=1)).isoformat()
-    e = end_date or (max(yesterday, DSU_INCEPTION) if not start_date else yesterday)
-    return fetch_dsu_application_mis(s, e)
+    s = start_date.isoformat() if start_date else DSU_INCEPTION
+    e = end_date.isoformat() if end_date else dsu_season_spend_end()
+    try:
+        return fetch_dsu_application_mis(s, e)
+    except DsuSeasonSpendUnavailable as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 # ============================================================================
