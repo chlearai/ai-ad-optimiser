@@ -603,6 +603,7 @@ def _fetch_dsi_lsq_leads_direct(start_date: str, end_date: str) -> List[Dict[str
     blocked the request long enough to trigger gateway 502s on Railway.
     A proper full rebuild happens via the scheduled mirror sync instead.
     """
+    from backend.services.lsq_mirror import _parse_lsq_date, shared_paid_campaign_course, shared_paid_source
     import requests
     from datetime import date as _date, timedelta as _timedelta
     from backend.services.config import load_config
@@ -714,15 +715,18 @@ def _fetch_dsi_lsq_leads_direct(start_date: str, end_date: str) -> List[Dict[str
                     created_day = datetime.strptime(created.strip(), "%d-%m-%Y %H:%M").strftime("%Y-%m-%d")
                 except ValueError:
                     created_day = created[:10]
-            if not (start_date <= created_day <= end_date):
+            student_source = (props.get("mx_Student_Source") or "")
+            tag = shared_paid_source(source, student_source)
+            if tag:
+                created_day = _parse_lsq_date(created)
+            if not (start_date <= created_day <= end_date) or tag == "CHL-META":
                 continue
 
-            student_source = (props.get("mx_Student_Source") or "")
             latest_source = (props.get("mx_Latest_Source") or "")
             secondary_source = (props.get("mx_Secondary_Source") or "")
             source_campaign = (props.get("SourceCampaign") or "").strip()
             source_combined = " ".join([source, student_source, latest_source, secondary_source]).upper()
-            if "GGL" not in source_combined and "PROGRAMMATIC" not in source_combined:
+            if not tag and "GGL" not in source_combined and "PROGRAMMATIC" not in source_combined:
                 continue
 
             stage = (props.get("mx_Student_Stage") or "")
@@ -732,8 +736,10 @@ def _fetch_dsi_lsq_leads_direct(start_date: str, end_date: str) -> List[Dict[str
 
             # DSI primary classification: Source Campaign encodes the department/course.
             # Fallback to Application Course / Program only when source campaign is absent.
-            raw_course = ""
-            if source_campaign:
+            raw_course = shared_paid_campaign_course(source_campaign, is_dsi=True) if tag else ""
+            if raw_course is None:
+                continue
+            if not raw_course and source_campaign:
                 mapped = _map_dsi_campaign_to_course(source_campaign)
                 if mapped:
                     raw_course = mapped

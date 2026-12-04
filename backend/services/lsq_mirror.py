@@ -19,6 +19,8 @@ import time as time_module
 from datetime import date, timedelta, datetime
 from typing import Dict, Any, List, Optional, Set
 
+import re
+
 import requests
 from sqlalchemy.orm import Session
 
@@ -73,6 +75,41 @@ def _resolve_dsi_course(raw_course: str) -> str:
         raw_course = mapped
     clean = _rollup_to_dept(raw_course)
     return clean or raw_course
+
+
+def shared_paid_source(source: str, student_source: str) -> Optional[str]:
+    """Recognise the shared channel tags on the original LSQ source fields."""
+    for value in (source, student_source):
+        tag = (value or "").strip().upper()
+        if tag in {"CHL-GGL", "CHL-META"}:
+            return tag
+    return None
+
+
+def shared_paid_campaign_course(campaign: str, is_dsi: bool) -> Optional[str]:
+    """Resolve the course from the campaign, rejecting explicit cross-brand matches."""
+    campaign = (campaign or "").strip()
+    words = set(re.findall(r"[A-Z0-9]+", campaign.upper()))
+    other_brand = {"DSU"} if is_dsi else {"DSI", "DNS", "DSCE", "DSIT", "DSCA", "DSCASC"}
+    if words & other_brand:
+        return None
+    if is_dsi:
+        from backend.services.dsi_data import _map_dsi_campaign_to_course, _rollup_to_dept
+        course = _rollup_to_dept(_map_dsi_campaign_to_course(campaign))
+    else:
+        course = _map_campaign_to_course(campaign)
+        if course == "DSAT":
+            course = "B.Tech"
+    return course or "Unmapped"
+
+
+def _report_lead_course(lead: LeadSquaredLead, is_dsi: bool) -> Optional[str]:
+    tag = shared_paid_source(lead.source, lead.student_source)
+    if tag == "CHL-META":
+        return None
+    if tag == "CHL-GGL":
+        return shared_paid_campaign_course(lead.source_campaign, is_dsi)
+    return lead.course or ""
 
 
 def _parse_lsq_date(value: str) -> str:
@@ -199,6 +236,9 @@ def _parse_lsq_record(rec: Dict[str, Any], include_dsi_course_columns: bool = Fa
 
         course = _resolve_dsi_course(raw_course)
 
+    if shared_paid_source(source, props.get("mx_Student_Source")):
+        course = shared_paid_campaign_course(source_campaign, include_dsi_course_columns)
+
     return {
         "prospect_id": props.get("ProspectID", "") or rec.get("ProspectID", ""),
         "source": source,
@@ -227,6 +267,8 @@ def _is_ggl_or_programmatic(props_or_record: Dict[str, Any]) -> bool:
     """
     source = (props_or_record.get("source") or "").upper()
     student_source = (props_or_record.get("student_source") or "").upper()
+    if shared_paid_source(source, student_source):
+        return shared_paid_campaign_course(props_or_record.get("source_campaign"), is_dsi=False) is not None
     combined = f"{source} {student_source}"
     return "GGL" in combined or "PROGRAMMATIC" in combined
 
@@ -254,6 +296,8 @@ def _is_dsi_included_lead(props_or_record: Dict[str, Any]) -> bool:
     """
     source = (props_or_record.get("source") or "").strip()
     source_campaign = (props_or_record.get("source_campaign") or "").strip()
+    if shared_paid_source(source, props_or_record.get("student_source")):
+        return shared_paid_campaign_course(source_campaign, is_dsi=True) is not None
     campaign_upper = source_campaign.upper()
 
     if source in ("GGL-DSI", "CHL_DISPLAY"):
@@ -392,7 +436,9 @@ def _full_sync_by_source(
     include_dsi = account.name == "DSI"
     all_leads: Dict[str, Dict[str, Any]] = {}
     # DSI CRM view includes CHL_DISPLAY in addition to GGL/Programmatic sources
-    search_terms = ["GGL", "Programmatic", "CHL_DISPLAY"] if include_dsi else ["GGL", "Programmatic"]
+    search_terms = ["GGL", "Programmatic", "CHL-Meta"]
+    if include_dsi:
+        search_terms.append("CHL_DISPLAY")
 
     for field_name, _ in _SOURCE_FIELDS:
         for term in search_terms:
@@ -471,7 +517,9 @@ def _incremental_sync(
     include_dsi = account.name == "DSI"
     all_leads: Dict[str, Dict[str, Any]] = {}
     # DSI CRM view includes CHL_DISPLAY in addition to GGL/Programmatic sources
-    search_terms = ["GGL", "Programmatic", "CHL_DISPLAY"] if include_dsi else ["GGL", "Programmatic"]
+    search_terms = ["GGL", "Programmatic", "CHL-Meta"]
+    if include_dsi:
+        search_terms.append("CHL_DISPLAY")
 
     for field_name, _ in _SOURCE_FIELDS:
         for term in search_terms:
@@ -732,7 +780,10 @@ def count_leads_by_course(
     for lead in rows:
         if lead.source in EXCLUDED_SOURCES:
             continue
-        course = lead.course or lead.source or "Unknown"
+        course = _report_lead_course(lead, is_dsi=(account_id == 2))
+        if course is None:
+            continue
+        course = course or lead.source or "Unknown"
         counts[course] = counts.get(course, 0) + 1
     return counts
 
@@ -754,18 +805,21 @@ def get_lead_details(
         .all()
     )
 
-    return [
-        {
+    details = []
+    for r in rows:
+        course = _report_lead_course(r, is_dsi=(account_id == 2))
+        if course is None:
+            continue
+        details.append({
             "source": r.source,
             "student_source": r.student_source,
             "stage": r.student_stage,
             "application_status": r.application_status,
             "created_on": r.created_on,
-            "course": r.course,
-            "department": _get_dsi_dept(r.course) if account_id == 2 else "",
-        }
-        for r in rows
-    ]
+            "course": course,
+            "department": _get_dsi_dept(course) if account_id == 2 else "",
+        })
+    return details
 
 
 def _get_dsi_dept(course: str) -> str:

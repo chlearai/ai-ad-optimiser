@@ -24,7 +24,7 @@ class DsuSeasonReportTests(TestCase):
             return {"source": source, "student_source": student_source,
                     "application_status": status, "course": "BBA"}
 
-        leads = [lead("GGL-BBA"), lead("Direct Traffic", "GGL_BBA"),
+        leads = [lead("GGL-BBA"), lead("Direct Traffic", "CHL-GGL"),
                  lead("Programmatic"), lead("META-BBA"), lead("GGL-BBA", status="started")]
         with (
             patch.object(dsu_data, "_fetch_lsq_lead_details", return_value=leads),

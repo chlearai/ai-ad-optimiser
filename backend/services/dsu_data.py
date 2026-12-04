@@ -369,6 +369,7 @@ def _fetch_lsq_leads_direct(start_date: str, end_date: str, account_id: int = No
         logger.info(f"LSQ leads cache hit for {cache_key}")
         return _LSQ_CACHE[cache_key]
 
+    from backend.services.lsq_mirror import _parse_lsq_date, shared_paid_campaign_course, shared_paid_source
     import requests
     import sqlite3
     from datetime import date, timedelta
@@ -460,18 +461,27 @@ def _fetch_lsq_leads_direct(start_date: str, end_date: str, account_id: int = No
             created = (props.get("CreatedOn") or "")
             source = (props.get("Source") or "")
 
-            created_day = created[:10]
-            if not (start_date <= created_day <= end_date):
+            student_source = (props.get("mx_Student_Source") or "")
+            tag = shared_paid_source(source, student_source)
+            created_day = _parse_lsq_date(created) if tag else created[:10]
+            if not (start_date <= created_day <= end_date) or tag == "CHL-META":
                 continue
 
-            student_source = (props.get("mx_Student_Source") or "")
+            source_campaign = props.get("SourceCampaign")
+            if tag:
+                course = shared_paid_campaign_course(source_campaign, is_dsi=False)
+                if course is None:
+                    continue
+            else:
+                course = None
+
             latest_source = (props.get("mx_Latest_Source") or "")
             secondary_source = (props.get("mx_Secondary_Source") or "")
             source_combined = " ".join([source, student_source, latest_source, secondary_source]).upper()
-            if "GGL" not in source_combined and "PROGRAMMATIC" not in source_combined:
+            if not tag and "GGL" not in source_combined and "PROGRAMMATIC" not in source_combined:
                 continue
 
-            course = SOURCE_TO_COURSE.get(source)
+            course = course or SOURCE_TO_COURSE.get(source)
             if not course:
                 course = _map_campaign_to_course(source)
             if course:
@@ -592,6 +602,7 @@ def _fetch_lsq_lead_details(start_date: str, end_date: str, account_id: int = 1)
 
 def _fetch_lsq_lead_details_direct(start_date: str, end_date: str, account_id: int = 1) -> List[Dict[str, Any]]:
     """Direct API fallback for lead details (cold-start / mirror rebuild)."""
+    from backend.services.lsq_mirror import _parse_lsq_date, shared_paid_campaign_course, shared_paid_source
     import requests
     import sqlite3
     import time as time_module
@@ -696,20 +707,29 @@ def _fetch_lsq_lead_details_direct(start_date: str, end_date: str, account_id: i
                 props[item.get("Attribute", "")] = item.get("Value", "")
             created = (props.get("CreatedOn") or "")
             source = (props.get("Source") or "")
-            created_day = created[:10]
-            if not (start_date <= created_day <= end_date):
+            student_source = (props.get("mx_Student_Source") or "")
+            tag = shared_paid_source(source, student_source)
+            created_day = _parse_lsq_date(created) if tag else created[:10]
+            if not (start_date <= created_day <= end_date) or tag == "CHL-META":
                 continue
 
-            student_source = (props.get("mx_Student_Source") or "")
+            source_campaign = props.get("SourceCampaign")
+            if tag:
+                course = shared_paid_campaign_course(source_campaign, is_dsi=False)
+                if course is None:
+                    continue
+            else:
+                course = None
+
             latest_source = (props.get("mx_Latest_Source") or "")
             secondary_source = (props.get("mx_Secondary_Source") or "")
             source_combined = " ".join([source, student_source, latest_source, secondary_source]).upper()
-            if "GGL" not in source_combined and "PROGRAMMATIC" not in source_combined:
+            if not tag and "GGL" not in source_combined and "PROGRAMMATIC" not in source_combined:
                 continue
 
             stage = (props.get("mx_Student_Stage") or "")
             application_status = (props.get("mx_Application_Status") or "")
-            course = SOURCE_TO_COURSE.get(source)
+            course = course or SOURCE_TO_COURSE.get(source)
             if not course:
                 course = _map_campaign_to_course(source)
 
@@ -813,11 +833,14 @@ def fetch_dsu_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
         start_date = max(start_date, DSU_SEASON_START)
     leads = _fetch_lsq_lead_details(start_date, end_date, account_id=1)
 
+    from backend.services.lsq_mirror import shared_paid_source
+
     submitted_counts = defaultdict(int)
     for lead in leads:
         status_lower = (lead["application_status"] or "").lower().strip()
         sources = [(lead.get(field) or "").strip().upper() for field in ("source", "student_source")]
-        google_attributed = any(
+        tag = shared_paid_source(*sources)
+        google_attributed = tag == "CHL-GGL" if tag else any(
             source.startswith(("GGL-", "GGL_")) or source in {"GGL", "GOOGLE", "GOOGLE ADS"}
             for source in sources
         )
@@ -870,7 +893,10 @@ def fetch_dsu_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
 
     campus4_rows = build_rows(CAMPUS4_COURSES)
     campus3_rows = build_rows(CAMPUS3_COURSES)
-    other_rows = build_rows(_dsu_programs_without_campus(spend_data))
+    unassigned = _dsu_programs_without_campus(spend_data)
+    if submitted_counts.get("Unmapped") and "Unmapped" not in spend_data:
+        unassigned.append({"key": "Unmapped", "display": "Unmapped", "target": 0})
+    other_rows = build_rows(unassigned)
     campus4_total = build_total(campus4_rows)
     campus3_total = build_total(campus3_rows)
 
