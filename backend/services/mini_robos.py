@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from backend.db.database import SessionLocal
 from backend.db.mini_robos_models import RoboAgent, RoboAlert, RoboAgentKey, RoboAgentVersion, RoboAudit, RoboIncident, RoboRun, utcnow
 from backend.db.models import Account
-from backend.services import dsu_report_robo
+from backend.services import dsi_report_robo, dsu_report_robo
 
 
 logger = logging.getLogger("AdOptima")
@@ -45,9 +45,15 @@ PREVIOUS_SEED_NAMES = {
     "bhago-i-ride-calls": "Bhago I-Ride-Calls",
     "saburi-ply-mis": "Saburi Ply MIS (WhatsApp)",
 }
+REPORT_PROMPTS = {
+    dsi_report_robo.SLUG: dsi_report_robo.PROMPT,
+    dsu_report_robo.SLUG: dsu_report_robo.PROMPT,
+}
 SEEDS = (
     (dsu_report_robo.SLUG, "DSU Reports", "reporting", "on_demand", "DSU", None,
      "Generate Course Performance, Applications, Budget, and Monthly Summary in one workbook."),
+    (dsi_report_robo.SLUG, "DSI Reports", "reporting", "on_demand", "DSI", None,
+     "Course Performance, Lead Pivot, Application MIS, and Budget MIS. Report generation is on hold until the DSI launch date is confirmed."),
     ("saburi-ply-mis", "Saburi Ply MIS - WA", "whatsapp_report", "whatsapp_cloud", "Saburi Plywood", None,
      "Send the Saburi Ply MIS to WhatsApp at 09:15, 13:15 and 17:15 IST."),
     ("saburi-fb-insta", "Saburi FB and Insta Robo", "data_sync", "external_worker", "Saburi Plywood", None,
@@ -147,7 +153,7 @@ def seed_agents(db, scheduler):
             if len(matches) == 1:
                 account = matches[0].id
         schedule = trigger_schedule(jobs[ref].trigger) if ref in jobs else None
-        if slug == dsu_report_robo.SLUG and account is None:
+        if slug in REPORT_PROMPTS and account is None:
             continue
         if not agent:
             source_url = None
@@ -167,7 +173,7 @@ def seed_agents(db, scheduler):
                               expects_output=slug in {"saburi-ply-mis", dsu_report_robo.SLUG})
             db.add(agent)
             db.flush()
-            prompt = dsu_report_robo.PROMPT if slug == dsu_report_robo.SLUG else ""
+            prompt = REPORT_PROMPTS.get(slug, "")
             db.add(RoboAgentVersion(agent_id=agent.id, version=1, prompt=prompt, rules=rules,
                                     status="published", author="system", published_at=utcnow()))
         else:

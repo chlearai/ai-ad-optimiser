@@ -106,6 +106,28 @@ class MiniRobosApiTests(unittest.TestCase):
                 self.assertEqual(data.get("projects"), expected)
                 self.assertFalse(any(row["account_id"] in (self.dsu_id, self.dsi_id) for row in data["agents"]))
 
+    def test_dsi_report_robo_publishes_the_prompt_with_generation_on_hold(self):
+        from backend.services import mini_robos
+
+        with self.sessions() as db:
+            scheduler = SimpleNamespace(get_jobs=lambda: [])
+            mini_robos.seed_agents(db, scheduler)
+            mini_robos.seed_agents(db, scheduler)
+            agent = db.query(self.Agent).filter_by(slug="dsi-reports").one()
+            self.assertEqual(agent.account_id, self.dsi_id)
+            self.assertIsNone(agent.schedule)
+            version = db.query(self.Version).filter_by(agent_id=agent.id).one()
+            self.assertEqual(version.status, "published")
+            for section in ("Course Performance", "Lead Pivot", "Application MIS", "Budget MIS"):
+                self.assertIn(section, version.prompt)
+            self.assertIn("Leave the reporting start date unset", version.prompt)
+            self.assertIn("Keep Meta reporting on hold", version.prompt)
+
+        path = ROOT + "/agents/dsi-reports"
+        self.assertEqual(self.client.get(path, headers=self.auth()).status_code, 200)
+        self.assertEqual(self.client.get(path, headers=self.auth("view")).status_code, 404)
+        self.assertEqual(self.client.post(path + "/generate-reports", headers=self.auth()).status_code, 404)
+
     def test_dsu_report_robo_publishes_the_prompt_and_downloads_four_reports(self):
         from openpyxl import load_workbook
         from backend.services import mini_robos
