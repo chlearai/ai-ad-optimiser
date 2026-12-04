@@ -682,7 +682,7 @@
             <span class="module-status status-locked" id="statusMiniRobos">Locked</span>
             <span class="module-icon" aria-hidden="true">&#9881;</span>
             <span class="module-body">
-                <span class="module-title">Mini Robos</span>
+                <span class="module-title">Auto Agents</span>
                 <span class="module-desc">Agent control room</span>
             </span>
         </button>
@@ -734,8 +734,8 @@
                     <label class="um-check"><input type="checkbox" id="umAccessRevenueOps"> RevenueOps Access</label>
                     <label class="um-check"><input type="checkbox" id="umAccessAdGuard"> AdGuard Access</label>
                     <label class="um-check"><input type="checkbox" id="umAccessSakha"> Sakha Access</label>
-                    <label class="um-check"><input type="checkbox" id="umAccessMiniRobos"> Mini Robos Access</label>
-                    <label class="um-check"><input type="checkbox" id="umEditMiniRobos"> Mini Robos Edit</label>
+                    <label class="um-check"><input type="checkbox" id="umAccessMiniRobos"> Auto Agents Access</label>
+                    <label class="um-check"><input type="checkbox" id="umEditMiniRobos"> Auto Agents Edit</label>
                     <label class="um-check" id="umAccessAuditReviewLabel" style="opacity:0.5;" title="Requires AdPulse Access"><input type="checkbox" id="umAccessAuditReview" disabled> AI Audit Review Access</label>
                 </div>
                 <div class="um-section" id="umAssignSection">
@@ -1301,7 +1301,7 @@
             if (u.access_insightdesk) access.push('InsightDesk');
             if (u.access_revenueops) access.push('RevenueOps');
             if (u.access_adguard) access.push('AdGuard');
-            if (u.access_sakha) access.push(u.edit_mini_robos ? 'Mini Robos (edit)' : 'Mini Robos');
+            if (u.access_sakha) access.push(u.edit_mini_robos ? 'Auto Agents (edit)' : 'Auto Agents');
             if (u.access_audit_review) access.push('AI Audit Review');
             const status = u.onboarding_completed !== false ? '<span class="badge badge-green">Active</span>' : '<span class="badge badge-gray">Pending setup</span>';
             return `<tr>

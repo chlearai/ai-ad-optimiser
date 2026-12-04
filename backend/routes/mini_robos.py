@@ -1,4 +1,4 @@
-"""Mini Robos control room and agent-scoped reporter API."""
+"""Auto Agents control room and agent-scoped reporter API."""
 from datetime import datetime, timedelta
 from hashlib import sha256
 from hmac import compare_digest
@@ -24,7 +24,7 @@ from backend.services import dsu_report_robo
 from backend.services import mini_robos as service
 
 
-router = APIRouter(prefix="/api/mini-robos", tags=["Mini Robos"])
+router = APIRouter(prefix="/api/mini-robos", tags=["Auto Agents"])
 ADMINS = {"admin", "superadmin"}
 BODY_LIMIT = 8192
 REPORTS_PER_HOUR = 120
@@ -125,13 +125,13 @@ def can_edit(user):
 
 def viewer(user=Depends(get_current_user_required)):
     if user.role not in ADMINS and (user.role not in {"user", "newuser"} or not user.access_mini_robos):
-        raise HTTPException(403, "Mini Robos view access required")
+        raise HTTPException(403, "Auto Agents view access required")
     return user
 
 
 def editor(user=Depends(viewer)):
     if not can_edit(user):
-        raise HTTPException(403, "Mini Robos edit access required")
+        raise HTTPException(403, "Auto Agents edit access required")
     return user
 
 
@@ -345,10 +345,10 @@ class AlertResult(BaseModel):
 def sender_key(request: Request):
     expected = os.getenv("MINI_ROBOS_SENDER_KEY_HASH", "").strip().lower()
     if not re.fullmatch(r"[a-f0-9]{64}", expected):
-        raise HTTPException(503, "Mini Robos sender is not configured")
+        raise HTTPException(503, "Auto Agents sender is not configured")
     raw = request.headers.get("X-Robo-Sender-Key", "")
     if not raw or not compare_digest(sha256(raw.encode()).hexdigest(), expected):
-        raise HTTPException(401, "Invalid Mini Robos sender key")
+        raise HTTPException(401, "Invalid Auto Agents sender key")
     return raw
 
 

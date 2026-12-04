@@ -329,7 +329,7 @@ def queue_incident_alert(db, agent, incident, kind, runs, status, now):
         good = next((run for run in runs if run.status == "succeeded" and not bad_run(agent, run)), None)
         if good:
             outcome += f" Last good run {utc(good.started_at).astimezone(IST):%H:%M} IST."
-    db.add(RoboAlert(agent_id=agent.id, incident_id=incident.id, kind=kind, text=f"Mini Robos: {agent.name} {outcome}",
+    db.add(RoboAlert(agent_id=agent.id, incident_id=incident.id, kind=kind, text=f"Auto Agents: {agent.name} {outcome}",
                      recipients=agent.alert_recipients, created_at=now))
 
 
@@ -353,7 +353,7 @@ def queue_daily_summary():
                 if names:
                     detail = f" ({', '.join(names)})" if status in {"late", "missed", "failing"} else ""
                     parts.append(f"{len(names)} {status.replace('_', ' ')}{detail}")
-            text = f"Mini Robos {day.day} {day:%b}: {len(agents)} agents"
+            text = f"Auto Agents {day.day} {day:%b}: {len(agents)} agents"
             if parts:
                 text += " \u2014 " + ", ".join(parts)
             db.add(RoboAlert(kind="summary", summary_date=day, text=text + ".", recipients=recipients, created_at=now))

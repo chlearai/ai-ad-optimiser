@@ -27,7 +27,7 @@ const context = vm.createContext({
 });
 const frontend = new vm.Script(script.slice(0, script.indexOf('function home()')));
 frontend.runInContext(context);
-assert.equal(typeof context.groupAgents, 'function', 'The Mini Robos list groups agents by account');
+assert.equal(typeof context.groupAgents, 'function', 'The Auto Agents list groups agents by account');
 
 const rows = [
     { account_id: null, client: null, status: 'failing', slug: 'unassigned' },
@@ -40,15 +40,15 @@ const rows = [
 const groups = context.groupAgents(rows);
 assert.deepEqual(Array.from(groups, group => group.name), ['Bravo', 'Zulu', 'Alpha', 'Zulu', 'Other (admin only)']);
 assert.deepEqual(Array.from(groups[1].rows, row => row.slug), ['zulu-missed', 'zulu-good']);
-assert.equal(groups[1].summary, '2 robos · 1 on track · 1 missed');
-assert.equal(groups[2].summary, '1 robo · 1 on track');
+assert.equal(groups[1].summary, '2 agents · 1 on track · 1 missed');
+assert.equal(groups[2].summary, '1 agent · 1 on track');
 assert.equal(context.groupAgents([]).length, 0);
 const projectGroups = context.groupAgents([
     {account_id: 11, client: 'DSU', slug: 'dsu-first', status: 'on_track'},
     {account_id: 11, client: 'DSU', slug: 'dsu-second', status: 'on_track'},
 ], [{id: 11, name: 'DSU'}, {id: 12, name: 'DSI'}]);
 assert.deepEqual(Array.from(projectGroups, group => [group.name, group.summary, group.rows.length]),
-    [['DSI', '0 robos', 0], ['DSU', '2 robos · 2 on track', 2]]);
+    [['DSI', '0 agents', 0], ['DSU', '2 agents · 2 on track', 2]]);
 const special = context.groupAgents([
     {account_id: null, slug: 'unassigned', status: 'on_track'},
     {account_id: 5, client: 'The Little Gym (TLG)', slug: 'tlg-lead-routing', status: 'on_track'},
@@ -82,10 +82,10 @@ context.setAllAccounts(true);
 assert.equal(expanded(), 'true');
 vm.runInContext("agents = []; projects = [{id: 12, name: 'DSI'}]; renderList()", context);
 assert.equal(group().children[0].children[1].textContent, 'DSI');
-assert.equal(group().children[1].children[0].textContent, 'No robos yet.');
+assert.equal(group().children[1].children[0].textContent, 'No agents yet.');
 context.setAllAccounts(true);
 context.renderList();
 assert.equal(expanded(), 'true', 'Expand all includes empty projects after a refresh');
 vm.runInContext("selectedStatus = 'failing'; renderList()", context);
 assert.equal(group().textContent, 'No agents match these filters.');
-console.log('Mini Robos grouping, summaries, collapsed default, search, and toggles passed.');
+console.log('Auto Agents grouping, summaries, collapsed default, search, and toggles passed.');

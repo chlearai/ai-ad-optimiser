@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Mini Robos · ChlearSakhaaOps AI</title>
+    <title>Auto Agents · ChlearSakhaaOps AI</title>
     <script>document.documentElement.classList.toggle('dark-mode', localStorage.getItem('adoptima_theme') === 'dark');</script>
     <style>
         :root {
@@ -171,11 +171,11 @@
     </style>
 </head>
 <body>
-    <header><nav aria-label="Breadcrumb"><a href="/">Operations hub</a><span aria-hidden="true">/</span><a href="/mini-robos">Mini Robos</a></nav></header>
+    <header><nav aria-label="Breadcrumb"><a href="/">Operations hub</a><span aria-hidden="true">/</span><a href="/mini-robos">Auto Agents</a></nav></header>
     <main class="stack">
-        <div><h1 id="title">Mini Robos</h1><p id="subtitle" class="muted">Agent control room</p></div>
-        <p id="notice" role="status">Loading Mini Robos…</p>
-        <section class="stack" id="content" aria-label="Mini Robos"></section>
+        <div><h1 id="title">Auto Agents</h1><p id="subtitle" class="muted">Agent control room</p></div>
+        <p id="notice" role="status">Loading Auto Agents…</p>
+        <section class="stack" id="content" aria-label="Auto Agents"></section>
     </main>
     <dialog id="prompt-panel" aria-labelledby="prompt-title">
         <div class="stack">
@@ -309,7 +309,7 @@
             if (response.status === 401) {
                 localStorage.removeItem('adoptima_token');
                 location.href = '/';
-                throw new Error('Sign in to open Mini Robos.');
+                throw new Error('Sign in to open Auto Agents.');
             }
             if (download && response.ok) return response;
             const result = await response.json();
@@ -366,7 +366,7 @@
             return Array.from(accounts, ([key, { name, rows }]) => {
                 const counts = new Map();
                 for (const row of rows) counts.set(row.status, (counts.get(row.status) || 0) + 1);
-                const summary = [rows.length + (rows.length === 1 ? ' robo' : ' robos')];
+                const summary = [rows.length + (rows.length === 1 ? ' agent' : ' agents')];
                 for (const status of ['on_track', 'failing', 'missed', 'late', 'no_signal', 'paused']) {
                     if (counts.has(status)) summary.push(counts.get(status) + ' ' + labels[status].toLowerCase());
                 }
@@ -427,7 +427,7 @@
             const accounts = groupAgents(rows, visibleProjects);
             listing.replaceChildren(...accounts.map(account => {
                 const panel = group('stack compact', ...(account.rows.length ? account.rows.map(renderRow)
-                    : [el('p', 'No robos yet.', 'muted')]));
+                    : [el('p', 'No agents yet.', 'muted')]));
                 panel.id = 'account-robos-' + account.key;
                 const toggle = el('button', null, 'account-toggle');
                 toggle.type = 'button';
@@ -595,7 +595,7 @@
         async function alerts(panel) {
             panel.replaceChildren(el('h2', 'WhatsApp alerts'));
             if (!agent.can_edit) {
-                panel.append(el('p', 'Mini Robos edit access is required to manage alert recipients.'));
+                panel.append(el('p', 'Auto Agents edit access is required to manage alert recipients.'));
                 return;
             }
             const field = textarea(agent.alert_recipients.join('\n'));
@@ -739,7 +739,7 @@
                 agent = data;
                 byId('title').textContent = agent.name;
                 byId('subtitle').replaceChildren(statusNode(agent.status));
-                document.title = agent.name + ' · Mini Robos';
+                document.title = agent.name + ' · Auto Agents';
                 const actions = group('actions');
                 const tabBar = group('actions');
                 const panel = group('panel stack', el('p', 'Loading…'));
