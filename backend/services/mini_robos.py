@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from backend.db.database import SessionLocal
 from backend.db.mini_robos_models import RoboAgent, RoboAlert, RoboAgentKey, RoboAgentVersion, RoboAudit, RoboIncident, RoboRun, utcnow
 from backend.db.models import Account
+from backend.services import dsu_report_robo
 
 
 logger = logging.getLogger("AdOptima")
@@ -45,6 +46,8 @@ PREVIOUS_SEED_NAMES = {
     "saburi-ply-mis": "Saburi Ply MIS (WhatsApp)",
 }
 SEEDS = (
+    (dsu_report_robo.SLUG, "DSU Reports", "reporting", "on_demand", "DSU", None,
+     "Generate Course Performance, Applications, Budget, and Monthly Summary in one workbook."),
     ("saburi-ply-mis", "Saburi Ply MIS - WA", "whatsapp_report", "whatsapp_cloud", "Saburi Plywood", None,
      "Send the Saburi Ply MIS to WhatsApp at 09:15, 13:15 and 17:15 IST."),
     ("saburi-fb-insta", "Saburi FB and Insta Robo", "data_sync", "external_worker", "Saburi Plywood", None,
@@ -144,6 +147,8 @@ def seed_agents(db, scheduler):
             if len(matches) == 1:
                 account = matches[0].id
         schedule = trigger_schedule(jobs[ref].trigger) if ref in jobs else None
+        if slug == dsu_report_robo.SLUG and account is None:
+            continue
         if not agent:
             source_url = None
             rules = [description]
@@ -159,10 +164,11 @@ def seed_agents(db, scheduler):
                               runs_on=source, job_ref=ref,
                               source_url=source_url,
                               schedule=SABURI_SCHEDULE if slug == "saburi-ply-mis" else schedule,
-                              expects_output=slug == "saburi-ply-mis")
+                              expects_output=slug in {"saburi-ply-mis", dsu_report_robo.SLUG})
             db.add(agent)
             db.flush()
-            db.add(RoboAgentVersion(agent_id=agent.id, version=1, rules=rules,
+            prompt = dsu_report_robo.PROMPT if slug == dsu_report_robo.SLUG else ""
+            db.add(RoboAgentVersion(agent_id=agent.id, version=1, prompt=prompt, rules=rules,
                                     status="published", author="system", published_at=utcnow()))
         else:
             if agent.name == PREVIOUS_SEED_NAMES.get(slug):

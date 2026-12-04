@@ -300,7 +300,7 @@
             return list;
         }
 
-        async function api(path, method = 'GET', body) {
+        async function api(path, method = 'GET', body, download = false) {
             const token = localStorage.getItem('adoptima_token');
             const headers = token ? { Authorization: 'Bearer ' + token } : {};
             if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -311,6 +311,7 @@
                 location.href = '/';
                 throw new Error('Sign in to open Mini Robos.');
             }
+            if (download && response.ok) return response;
             const result = await response.json();
             if (!response.ok) {
                 const detail = result.detail;
@@ -321,6 +322,19 @@
                 throw error;
             }
             return result;
+        }
+
+        async function downloadDsuReports() {
+            notice.textContent = 'Generating the four DSU reports…';
+            const response = await api(agentUrl + '/generate-reports', 'POST', undefined, true);
+            const url = URL.createObjectURL(await response.blob());
+            const file = link(url, '');
+            file.download = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] || 'DSU_Reports.xlsx';
+            document.body.append(file);
+            file.click();
+            file.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            notice.textContent = 'Generated four DSU reports in one workbook.';
         }
 
         function setOptions(select, values) {
@@ -733,6 +747,9 @@
                 tabBar.setAttribute('aria-label', 'Agent details');
                 panel.id = 'agent-panel';
                 panel.setAttribute('role', 'tabpanel');
+                if (agent.slug === 'dsu-reports' && !agent.paused) {
+                    actions.append(button('Generate reports', downloadDsuReports));
+                }
                 if (agent.can_edit) {
                     actions.append(button(agent.paused ? 'Resume' : 'Pause', async () => {
                         const message = agent.runs_on === 'ops_app_job' ? 'Enter a reason' : 'Enter a reason for changing monitoring at this control room';

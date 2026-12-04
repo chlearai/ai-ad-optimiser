@@ -20,6 +20,7 @@ from backend.db.database import get_db
 from backend.db.mini_robos_models import RoboAgent, RoboAlert, RoboAgentKey, RoboAgentVersion, RoboAudit, RoboIncident, RoboRun, utcnow
 from backend.db.models import Account
 from backend.routes.auth import get_current_user_required
+from backend.services import dsu_report_robo
 from backend.services import mini_robos as service
 
 
@@ -402,6 +403,29 @@ def list_runs(agent=Depends(viewed_agent), db: Session = Depends(get_db),
         (page - 1) * limit
     ).limit(limit + 1).all()
     return {"runs": [run_data(run) for run in rows[:limit]], "has_next": len(rows) > limit}
+
+
+@router.post("/agents/{slug}/generate-reports")
+def generate_reports(agent=Depends(viewed_agent), db: Session = Depends(get_db)):
+    account = db.get(Account, agent.account_id) if agent.account_id else None
+    if agent.slug != dsu_report_robo.SLUG or not account or account.name != "DSU":
+        raise HTTPException(404, "Report generation is unavailable for this agent")
+    if agent.paused:
+        raise HTTPException(409, "Resume this agent before generating reports")
+    started = utcnow()
+    try:
+        filename, workbook = dsu_report_robo.generate_workbook(db)
+    except Exception as exc:
+        db.rollback()
+        db.add(RoboRun(id=str(uuid4()), agent_id=agent.id, started_at=started, finished_at=utcnow(),
+                       status="failed", error="Could not read DSU report data or build the workbook"))
+        db.commit()
+        raise HTTPException(502, "Could not generate the DSU reports. Check InsightDesk and try again.") from exc
+    db.add(RoboRun(id=str(uuid4()), agent_id=agent.id, started_at=started, finished_at=utcnow(),
+                   status="succeeded", output_count=4, message="Generated four DSU reports in one workbook"))
+    db.commit()
+    return Response(content=workbook, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
 
 
 @router.get("/agents/{slug}/versions")

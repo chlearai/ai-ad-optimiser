@@ -2,6 +2,7 @@ import os
 from hashlib import sha256
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -104,6 +105,49 @@ class MiniRobosApiTests(unittest.TestCase):
                 data = self.client.get(ROOT + "/agents", headers=self.auth(user)).json()
                 self.assertEqual(data.get("projects"), expected)
                 self.assertFalse(any(row["account_id"] in (self.dsu_id, self.dsi_id) for row in data["agents"]))
+
+    def test_dsu_report_robo_publishes_the_prompt_and_downloads_four_reports(self):
+        from openpyxl import load_workbook
+        from backend.services import mini_robos
+
+        with self.sessions() as db:
+            scheduler = SimpleNamespace(get_jobs=lambda: [])
+            mini_robos.seed_agents(db, scheduler)
+            mini_robos.seed_agents(db, scheduler)
+            agent = db.query(self.Agent).filter_by(slug="dsu-reports").one()
+            self.assertEqual(agent.account_id, self.dsu_id)
+            self.assertIsNone(agent.schedule)
+            version = db.query(self.Version).filter_by(agent_id=agent.id).one()
+            self.assertEqual(version.status, "published")
+            self.assertIn("CHL-GGL", version.prompt)
+            self.assertIn("Keep Meta reporting pending", version.prompt)
+
+        path = ROOT + "/agents/dsu-reports/generate-reports"
+        self.assertEqual(self.client.post(path, headers=self.auth("outside")).status_code, 404)
+        period = {"rows": [{"course": "BCA", "leads": 1, "spend": 118, "cpl": 118}],
+                  "total": {"leads": 1, "spend": 118, "cpl": 118}}
+        finance = {"campus4_rows": [], "campus3_rows": [], "campus4_total": {"course": "Total", "spend": 0},
+                   "campus3_total": {"course": "Total", "spend": 118}, "grand_total": {"course": "Grand Total", "spend": 118}}
+        monthly = {"rows": [{"date": "2026-12-02", "invoice": "=1+1", "google_spend": 118}],
+                   "grand_total": {"google_spend": 118}}
+        with (
+            patch("backend.routes.dsu_report.dsu_performance", return_value={"daily": period, "cumulative": period}),
+            patch("backend.services.dsu_data.fetch_dsu_application_mis", return_value=finance),
+            patch("backend.services.dsu_data.fetch_dsu_budget_mis", return_value=finance),
+            patch("backend.services.dsu_data.fetch_dsu_monthly_summary", return_value=monthly),
+            patch("backend.services.dsu_data.dsu_season_spend_end", return_value="2026-12-03"),
+        ):
+            response = self.client.post(path, headers=self.auth("view"))
+        self.assertEqual(response.status_code, 200)
+        workbook = load_workbook(BytesIO(response.content), read_only=True)
+        self.assertEqual(workbook.sheetnames, ["Course Performance", "Applications", "Budget", "Monthly Summary"])
+        self.assertTrue(any(row[:6] == ("BCA", 1, 118, 118, None, 118)
+                            for row in workbook["Course Performance"].values))
+        self.assertEqual([cell.data_type for row in workbook["Monthly Summary"] for cell in row
+                          if cell.value == "=1+1"], ["s"])
+        workbook.close()
+        runs = self.client.get(ROOT + "/agents/dsu-reports/runs", headers=self.auth("view")).json()
+        self.assertEqual(runs["runs"][0]["output_count"], 4)
 
     def test_admin_cannot_edit_robos_or_grant_the_tick(self):
         headers = self.auth("admin")
