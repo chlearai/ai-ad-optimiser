@@ -3182,22 +3182,25 @@
             const custom = (kind, section) => `<form class="webcity-custom" onsubmit="applyWebcityAdsRange(event,'${kind}',${accountId})"><label>From<input type="date" name="start" min="2026-12-04" max="${dates.today}" value="${section.start}" required></label><label>To<input type="date" name="end" min="2026-12-04" max="${dates.today}" value="${section.end}" required></label><button type="submit" class="btn btn-primary">Apply</button></form>`;
             host.innerHTML = `<style>
                 #webcityAdvertising {margin-bottom:28px}
-                #webcityAdvertising h2 {font-size:20px;border-bottom:2px solid #3b82f6;padding-bottom:12px;margin:0 0 16px}
+                #webcityAdvertising h2 {font-size:20px;border-bottom:2px solid #740f30;padding-bottom:12px;margin:0 0 16px}
                 #webcityAdvertising .webcity-panels {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
                 #webcityAdvertising .webcity-panel {min-width:0;border:1px solid var(--color-border);border-radius:8px;padding:14px;background:var(--color-bg-card)}
                 #webcityAdvertising .webcity-controls {display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:14px}
                 #webcityAdvertising .webcity-controls h3 {font-size:14px;margin:0}
                 #webcityAdvertising label {display:inline-flex;align-items:center;gap:4px;font-size:13px}
-                #webcityAdvertising input[type=radio] {accent-color:#2563eb}
+                #webcityAdvertising input[type=radio] {accent-color:#740f30}
                 #webcityAdvertising select,#webcityAdvertising input[type=date] {padding:6px;border:1px solid var(--color-border);border-radius:4px;background:var(--color-bg-input);color:var(--color-text-primary)}
                 #webcityAdvertising .webcity-table-scroll {overflow-x:auto;border:1px solid var(--color-border);border-radius:6px}
                 #webcityAdvertising table {width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap}
-                #webcityAdvertising caption {text-align:left;padding:10px 12px;color:#1d4ed8;font-weight:600;background:var(--color-bg-card)}
+                #webcityAdvertising caption {text-align:left;padding:10px 12px;color:#740f30;font-weight:600;background:var(--color-bg-card)}
+                html.dark-mode #webcityAdvertising h2 {border-bottom-color:#f4a9bd}
+                html.dark-mode #webcityAdvertising caption {color:#f4a9bd}
+                html.dark-mode #webcityAdvertising input[type=radio] {accent-color:#f4a9bd}
                 #webcityAdvertising th,#webcityAdvertising td {padding:10px 12px;text-align:right;border-bottom:1px solid var(--color-border);font-variant-numeric:tabular-nums}
                 #webcityAdvertising th:first-child {text-align:left}
-                #webcityAdvertising thead th {background:#dbeafe;color:#1d4ed8;font-size:12px;text-transform:none;letter-spacing:0}
+                #webcityAdvertising thead th {background:#740f30;color:#fff;font-size:12px;text-transform:none;letter-spacing:0}
                 #webcityAdvertising tbody th {font-weight:400}
-                #webcityAdvertising .webcity-total>* {background:#eff6ff;color:#172554;font-weight:600;border-bottom:0}
+                #webcityAdvertising .webcity-total>* {background:#faedf1;color:#591025;font-weight:600;border-bottom:0}
                 #webcityAdvertising .webcity-custom {display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px;align-items:end}
                 #webcityAdvertising .webcity-note {font-size:12px;color:var(--color-text-secondary);line-height:1.5}
                 #webcityAdvertising .webcity-error {color:var(--color-danger-text);font-size:13px}
@@ -3259,9 +3262,9 @@
                 <style>
                     #mantriDailyMis table {width:100%;border-collapse:collapse;table-layout:fixed;background:var(--color-bg-card);font-size:clamp(14px,1.6vw,19px)}
                     #mantriDailyMis th,#mantriDailyMis td {border:1px solid var(--color-text-secondary);padding:10px 6px;text-align:center;color:var(--color-text-primary);height:44px;box-sizing:border-box;line-height:22px}
-                    #mantriDailyMis th {font-weight:600;background:var(--color-bg-card);position:sticky;top:0;z-index:2}
+                    #mantriDailyMis th {font-weight:600;background:#740f30;color:#fff;position:sticky;top:0;z-index:2}
                     #mantriDailyMis thead tr:nth-child(2) th {top:44px}
-                    #mantriDailyMis tfoot td {font-weight:700;position:sticky;bottom:0;background:var(--color-bg-card);z-index:2}
+                    #mantriDailyMis tfoot td {font-weight:700;position:sticky;bottom:0;background:#faedf1;color:#591025;z-index:2}
                     #mantriDailyMis .mantri-scroll {max-height:264px;overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--color-border)}
                     #mantriDailyMis td:first-child {white-space:nowrap}
                     body:has(#mantriDailyMis) .content {width:100%;max-width:100%}

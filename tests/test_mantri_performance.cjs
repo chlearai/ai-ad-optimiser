@@ -18,6 +18,10 @@ w.fetch=async(url,opts)=>{requests.push(url);return {ok:true,json:async()=>url.i
     await w.selectAccount(42);
     const host=w.document.getElementById('webcityAdvertising');
     assert.equal(host.querySelectorAll('table').length,2);
+    for (const heading of w.document.querySelectorAll('#webcityAdvertising thead th, #mantriDailyMis thead th')) {
+        assert.equal(w.getComputedStyle(heading).backgroundColor, 'rgb(116, 15, 48)');
+        assert.equal(w.getComputedStyle(heading).color, 'rgb(255, 255, 255)');
+    }
     assert.deepEqual([...host.querySelector('thead').children[0].children].map(c=>c.textContent),['Project','Lead','CPL','Google Spend','Meta Spend','Total Spend ↓']);
     assert.match(host.textContent,/4 December 2026/);
     assert(!host.textContent.includes('Course'));

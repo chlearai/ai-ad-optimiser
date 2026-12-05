@@ -60,6 +60,8 @@ SEEDS = (
      "Track Facebook and Instagram lead processing for Saburi Plywood."),
     ("mantri-mis-refresh", "Mantri MIS refresh", "data_sync", "ops_app_job", "Mantri Developers", "daily_mantri_mis_refresh",
      "Refresh the Serenity project’s daily Meta and Google MIS snapshots through yesterday."),
+    ("mantri-webcity-daily-wa-mis", "Webcity Daily WA MIS", "whatsapp_report", "whatsapp_cloud", "Mantri Developers", None,
+     "Publish the Mantri Webcity daily MIS to its configured WhatsApp group."),
     ("tlg-lead-routing", "TLG lead routing", "lead_routing", "ops_app_job", "The Little Gym (TLG)", "tlg_lead_routing",
      "Route new rows from enabled centre intake sheets to the configured lead sheets."),
     ("crashclub-meta-sync", "Crash.club Meta lead sync", "data_sync", "ops_app_job", "Crash Club", "crashclub_meta_leads_sync",

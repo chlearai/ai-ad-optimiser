@@ -171,7 +171,7 @@
     </style>
 </head>
 <body>
-    <header><nav aria-label="Breadcrumb"><a href="/">Operations hub</a><span aria-hidden="true">/</span><a href="/mini-robos">Auto Agents</a></nav></header>
+    <header><nav aria-label="Breadcrumb"><a href="/">Operations hub</a><span aria-hidden="true">/</span><a href="/auto-agents">Auto Agents</a></nav></header>
     <main class="stack">
         <div><h1 id="title">Auto Agents</h1><p id="subtitle" class="muted">Agent control room</p></div>
         <p id="notice" role="status">Loading Auto Agents…</p>
@@ -414,7 +414,7 @@
                 && (!query || project.name.toLocaleLowerCase().includes(query)));
             function renderRow(row) {
                 const title = el('h2');
-                title.append(link('/mini-robos/' + encodeURIComponent(row.slug), row.name));
+                title.append(link('/auto-agents/' + encodeURIComponent(row.slug), row.name));
                 const last = row.last_run ? time(row.last_run.started_at) + ' · ' + words(row.last_run.status) : 'No run reported';
                 return group('agent-row',
                     group('stack compact', title, group('row', statusNode(row.status), button('Prompt', () => openPrompt(row))),
@@ -587,7 +587,7 @@
             if (list.childElementCount) panel.append(list);
             else panel.append(el('p', 'No rules yet.', 'muted'));
             if (robo.can_edit) panel.append(button('Edit', () => rules(panel, robo, path, true)));
-            panel.append(link('/mini-robos/' + encodeURIComponent(robo.slug) + '#rules', 'Version history'));
+            panel.append(link('/auto-agents/' + encodeURIComponent(robo.slug) + '#rules', 'Version history'));
             dialog.addEventListener('close', () => byId('prompt-content').replaceChildren(), { once: true });
             dialog.showModal();
         }
@@ -646,7 +646,7 @@
                 }, 'primary')));
             }
             if (compact) {
-                panel.append(link('/mini-robos/' + encodeURIComponent(robo.slug) + '#rules', 'Version history'));
+                panel.append(link('/auto-agents/' + encodeURIComponent(robo.slug) + '#rules', 'Version history'));
                 return;
             }
             const diff = group('diff');
