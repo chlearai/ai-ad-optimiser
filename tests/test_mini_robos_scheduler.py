@@ -45,14 +45,27 @@ class SchedulerTests(unittest.TestCase):
     def test_seed_is_idempotent_and_uses_actual_triggers(self):
         with self.sessions() as db:
             mini_robos.seed_agents(db, self.scheduler)
-            self.assertEqual(db.query(RoboAgent).count(), 21)
-            self.assertEqual(db.query(RoboAgentVersion).count(), 21)
+            self.assertEqual(db.query(RoboAgent).count(), 22)
+            self.assertEqual(db.query(RoboAgentVersion).count(), 22)
             self.assertEqual(db.query(RoboAgent).filter_by(slug="tlg-lead-routing").one().schedule,
                              {"kind": "interval", "minutes": 12})
             self.assertEqual(db.query(RoboAgent).filter_by(slug="mantri-mis-refresh").one().schedule["times"], ["06:30"])
             branches = db.query(RoboAgent).filter_by(runs_on="apps_script").all()
             self.assertEqual(len(branches), 4)
             self.assertTrue(all(row.schedule is None and row.account_id is not None for row in branches))
+
+    def test_webcity_whatsapp_mis_is_seeded_under_mantri_developers(self):
+        with self.sessions() as db:
+            mantri = models.Account(name="Mantri Developers", account_type=models.AccountType.META, external_id="mantri-fixture")
+            db.add(mantri)
+            db.commit()
+            mini_robos.seed_agents(db, self.scheduler)
+            mini_robos.seed_agents(db, self.scheduler)
+            robo = db.query(RoboAgent).filter_by(slug="mantri-webcity-daily-wa-mis").one()
+            self.assertEqual((robo.name, robo.account_id), ("Webcity Daily WA MIS", mantri.id))
+            self.assertEqual((robo.type, robo.runs_on), ("whatsapp_report", "whatsapp_cloud"))
+            self.assertIsNone(robo.job_ref)
+            self.assertIsNone(robo.schedule)
 
     def test_eduinfra_seeds_use_only_a_unique_existing_account(self):
         names = {
@@ -179,7 +192,7 @@ class SchedulerTests(unittest.TestCase):
             mini_robos.seed_agents(db, self.scheduler)
             mini_robos.seed_agents(db, self.scheduler)
             self.assertEqual(db.query(RoboAgent).filter(RoboAgent.slug.in_(removed)).count(), 0)
-            self.assertEqual(db.query(RoboAgentVersion).count(), 21)
+            self.assertEqual(db.query(RoboAgentVersion).count(), 22)
             for model in children:
                 self.assertEqual(db.query(model).filter(model.agent_id.in_([row.id for row in agent_ids])).count(), 0)
 

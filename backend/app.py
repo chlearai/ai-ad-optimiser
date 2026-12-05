@@ -265,6 +265,8 @@ def get_sakha_ui():
 
 @app.get("/mini-robos", response_class=HTMLResponse)
 @app.get("/mini-robos/{slug}", response_class=HTMLResponse)
+@app.get("/auto-agents", response_class=HTMLResponse)
+@app.get("/auto-agents/{slug}", response_class=HTMLResponse)
 def get_mini_robos_ui():
     frontend_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frontend")
     with open(os.path.join(frontend_dir, "mini_robos.html"), encoding="utf-8") as page:

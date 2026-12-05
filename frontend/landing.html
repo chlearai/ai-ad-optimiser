@@ -678,7 +678,7 @@
                 <span class="module-desc">Lead-to-booking command centre</span>
             </span>
         </button>
-        <button type="button" class="module-card mini-robos disabled" id="cardMiniRobos" onclick="openModule('/mini-robos')">
+        <button type="button" class="module-card mini-robos disabled" id="cardMiniRobos" onclick="openModule('/auto-agents')">
             <span class="module-status status-locked" id="statusMiniRobos">Locked</span>
             <span class="module-icon" aria-hidden="true">&#9881;</span>
             <span class="module-body">
@@ -2113,7 +2113,7 @@
     async function connectMetaOAuth() {
         const id = $('caEditId').value;
         if (!id) { alert('Save the Client/Brand first before connecting Meta'); return; }
-        if (metaSystemStatus.system_user_token_configured) {
+        if (metaSystemStatus.system_user_token_configured && $('caEditName').value.trim().toLowerCase() !== 'mantri webcity') {
             alert('System User Token is active. Just save the Ad Account ID and enable Meta — no OAuth needed.');
             return;
         }

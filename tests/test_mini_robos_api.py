@@ -83,6 +83,13 @@ class MiniRobosApiTests(unittest.TestCase):
         row = response.json()
         return row["id"], {"X-Robo-Key": row["key"]}
 
+    def test_auto_agents_pages_keep_existing_links_working(self):
+        for path in ("/auto-agents", "/auto-agents/managed", "/mini-robos", "/mini-robos/managed"):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertIn("<title>Auto Agents", response.text)
+
     def test_access_flags_account_scope_and_write_permissions(self):
         self.assertEqual(self.client.get(ROOT + "/agents").status_code, 401)
         self.assertEqual(self.client.get(ROOT + "/agents", headers=self.auth("edit_only")).status_code, 403)
