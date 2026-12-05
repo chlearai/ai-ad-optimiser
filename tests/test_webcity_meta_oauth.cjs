@@ -1,0 +1,20 @@
+const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
+const html=fs.readFileSync('frontend/landing.html','utf8');
+const start=html.indexOf('    async function connectMetaOAuth()');
+const code=html.slice(start,html.indexOf("    window.addEventListener('DOMContentLoaded'",start));
+const fields={caEditId:{value:'20'},caEditName:{value:'Mantri Webcity'},caEditConnectMetaBtn:{}};
+const calls=[],alerts=[];
+const context={$:id=>fields[id],metaSystemStatus:{system_user_token_configured:true},alert:m=>alerts.push(m),window:{location:{}},api:async(method,path)=>{calls.push(path);return {authorization_url:'https://facebook.example/reporting'};}};
+vm.createContext(context);vm.runInContext(code,context);
+(async()=>{
+    await context.connectMetaOAuth();
+    assert.equal(calls.length,1);
+    assert.equal(calls[0],'/oauth/meta/20/connect');
+    assert.equal(context.window.location.href,'https://facebook.example/reporting');
+    assert.equal(fields.caEditConnectMetaBtn.disabled,false);
+    fields.caEditName.value='Other client';
+    await context.connectMetaOAuth();
+    assert.equal(calls.length,1);
+    assert.match(alerts.at(-1),/System User Token/);
+    console.log('Webcity Meta reconnect UI passed; other clients retain existing behavior');
+})().catch(error=>{console.error(error);process.exitCode=1;});

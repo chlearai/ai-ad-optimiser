@@ -2113,7 +2113,7 @@
     async function connectMetaOAuth() {
         const id = $('caEditId').value;
         if (!id) { alert('Save the Client/Brand first before connecting Meta'); return; }
-        if (metaSystemStatus.system_user_token_configured) {
+        if (metaSystemStatus.system_user_token_configured && $('caEditName').value.trim().toLowerCase() !== 'mantri webcity') {
             alert('System User Token is active. Just save the Ad Account ID and enable Meta — no OAuth needed.');
             return;
         }

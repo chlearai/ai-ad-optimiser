@@ -142,7 +142,7 @@ def get_meta_auth_url(account_id: int) -> str:
     params = {
         "client_id": app_id,
         "redirect_uri": redirect_uri,
-        "scope": "ads_read,ads_management",
+        "scope": "ads_read" if account and account.name.strip().casefold() == "mantri webcity" else "ads_read,ads_management",
         "response_type": "code",
         "state": state,
     }
@@ -195,10 +195,13 @@ def build_meta_credentials(token_data: Dict[str, Any], account_id: int) -> Optio
     access_token = token_data.get("access_token")
     if not access_token:
         return None
-    # When a system user token is configured, don't try to extend it and don't
-    # store it per-account. Per-account storage is kept for backward compatibility.
+    # Webcity may reconnect reporting with its own credential even if the global
+    # system-user token is expired. Its account credential already takes priority
+    # in get_meta_access_token; leave every other client's existing behavior alone.
     if os.environ.get("META_SYSTEM_USER_TOKEN"):
-        return None
+        account = _get_account(account_id)
+        if not account or account.name.strip().casefold() != "mantri webcity":
+            return None
     long_token = extend_meta_token(access_token, account_id)
     creds = {"access_token": long_token}
     return encrypt(json.dumps(creds))
