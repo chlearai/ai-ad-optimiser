@@ -3141,6 +3141,111 @@
     }
 
     let mantriSelectedRange = null;
+    const webcityAdsRange = {dailyPreset:'yesterday', cumulativePreset:'inception'};
+    let webcityAdsRequest = 0;
+
+    function webcityAdsDates() {
+        const now = new Date();
+        const current = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
+        const previous = new Date(current + 'T12:00:00Z');
+        previous.setUTCDate(previous.getUTCDate() - 1);
+        return {today:current, yesterday:previous.toISOString().slice(0,10)};
+    }
+
+    function webcityAdsParams() {
+        const dates = webcityAdsDates();
+        const dailyEnd = webcityAdsRange.dailyPreset === 'today' ? dates.today : dates.yesterday;
+        return {
+            daily_start:webcityAdsRange.dailyPreset === 'custom' ? webcityAdsRange.dailyStart : dailyEnd,
+            daily_end:webcityAdsRange.dailyPreset === 'custom' ? webcityAdsRange.dailyEnd : dailyEnd,
+            cumulative_start:webcityAdsRange.cumulativePreset === 'custom' ? webcityAdsRange.cumulativeStart : '2026-12-04',
+            cumulative_end:webcityAdsRange.cumulativePreset === 'custom' ? webcityAdsRange.cumulativeEnd : dates.yesterday,
+        };
+    }
+
+    async function renderMantriWebcityPerformance(accountId) {
+        const host = $('webcityAdvertising');
+        if (!host || selectedAccountId !== accountId) return;
+        const request = ++webcityAdsRequest;
+        host.setAttribute('aria-busy','true');
+        try {
+            const params = webcityAdsParams();
+            const data = await api('GET', `/mantri-webcity/${accountId}/performance?${new URLSearchParams(params)}`);
+            if (selectedAccountId !== accountId || request !== webcityAdsRequest || host !== $('webcityAdvertising')) return;
+            const money = value => value == null ? '—' : new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(value);
+            const count = value => value == null ? '—' : Number(value).toLocaleString('en-IN');
+            const displayDate = value => new Date(value+'T12:00:00Z').toLocaleDateString('en-IN',{day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Kolkata'});
+            const label = section => section.start === section.end ? displayDate(section.start) : `${displayDate(section.start)} – ${displayDate(section.end)}`;
+            const row = (value, total=false) => `<tr${total ? ' class="webcity-total"' : ''}><th scope="row">${escapeHtml(value.project)}</th><td>${count(value.leads)}</td><td>${money(value.cpl)}</td><td>${money(value.google_spend)}</td><td>${money(value.meta_spend)}</td><td>${money(value.total_spend)}</td></tr>`;
+            const table = (section, name) => `<div class="webcity-table-scroll" tabindex="0" role="region" aria-label="${name} project performance"><table aria-label="${name} Webcity advertising performance"><caption>${escapeHtml(label(section))}</caption><thead><tr><th scope="col">Project</th><th scope="col">Lead</th><th scope="col">CPL</th><th scope="col">Google Spend</th><th scope="col">Meta Spend</th><th scope="col">Total Spend ↓</th></tr></thead><tbody>${section.rows.map(r=>row(r)).join('')}</tbody><tfoot>${row(section.total,true)}</tfoot></table></div>`;
+            const dates = webcityAdsDates();
+            const custom = (kind, section) => `<form class="webcity-custom" onsubmit="applyWebcityAdsRange(event,'${kind}',${accountId})"><label>From<input type="date" name="start" min="2026-12-04" max="${dates.today}" value="${section.start}" required></label><label>To<input type="date" name="end" min="2026-12-04" max="${dates.today}" value="${section.end}" required></label><button type="submit" class="btn btn-primary">Apply</button></form>`;
+            host.innerHTML = `<style>
+                #webcityAdvertising {margin-bottom:28px}
+                #webcityAdvertising h2 {font-size:20px;border-bottom:2px solid #3b82f6;padding-bottom:12px;margin:0 0 16px}
+                #webcityAdvertising .webcity-panels {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+                #webcityAdvertising .webcity-panel {min-width:0;border:1px solid var(--color-border);border-radius:8px;padding:14px;background:var(--color-bg-card)}
+                #webcityAdvertising .webcity-controls {display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:14px}
+                #webcityAdvertising .webcity-controls h3 {font-size:14px;margin:0}
+                #webcityAdvertising label {display:inline-flex;align-items:center;gap:4px;font-size:13px}
+                #webcityAdvertising input[type=radio] {accent-color:#2563eb}
+                #webcityAdvertising select,#webcityAdvertising input[type=date] {padding:6px;border:1px solid var(--color-border);border-radius:4px;background:var(--color-bg-input);color:var(--color-text-primary)}
+                #webcityAdvertising .webcity-table-scroll {overflow-x:auto;border:1px solid var(--color-border);border-radius:6px}
+                #webcityAdvertising table {width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap}
+                #webcityAdvertising caption {text-align:left;padding:10px 12px;color:#1d4ed8;font-weight:600;background:var(--color-bg-card)}
+                #webcityAdvertising th,#webcityAdvertising td {padding:10px 12px;text-align:right;border-bottom:1px solid var(--color-border);font-variant-numeric:tabular-nums}
+                #webcityAdvertising th:first-child {text-align:left}
+                #webcityAdvertising thead th {background:#dbeafe;color:#1d4ed8;font-size:12px;text-transform:none;letter-spacing:0}
+                #webcityAdvertising tbody th {font-weight:400}
+                #webcityAdvertising .webcity-total>* {background:#eff6ff;color:#172554;font-weight:600;border-bottom:0}
+                #webcityAdvertising .webcity-custom {display:flex;flex-wrap:wrap;gap:10px;margin-bottom:12px;align-items:end}
+                #webcityAdvertising .webcity-note {font-size:12px;color:var(--color-text-secondary);line-height:1.5}
+                #webcityAdvertising .webcity-error {color:var(--color-danger-text);font-size:13px}
+                @media(max-width:1100px){#webcityAdvertising .webcity-panels{grid-template-columns:1fr}}
+            </style>
+            <h2>Mantri Webcity Project Performance Report</h2>
+            <p class="webcity-note">Meta-reported leads · Meta base spend, excluding GST · India time · Google Spend is not included.</p>
+            ${data.status === 'live' ? `<p class="webcity-note">Meta account ${escapeHtml(data.source?.name || '')} (${escapeHtml(data.source?.id || '')}) · Updated ${escapeHtml(new Date(data.generated_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}))} IST</p>` : `<p role="status" class="webcity-error">${escapeHtml(data.message || 'Meta reporting is unavailable.')}</p>`}
+            <div class="webcity-panels"><section class="webcity-panel" aria-label="Daily performance"><div class="webcity-controls"><h3>Daily Performance</h3>
+            ${['yesterday','today','custom'].map(p=>`<label><input type="radio" name="webcityDailyPreset" value="${p}" ${webcityAdsRange.dailyPreset===p ? 'checked' : ''} onchange="setWebcityAdsPreset('daily',this.value,${accountId})">${p[0].toUpperCase()+p.slice(1)}</label>`).join('')}</div>
+            ${webcityAdsRange.dailyPreset==='custom' ? custom('daily',data.daily) : ''}${table(data.daily,'Daily')}</section>
+            <section class="webcity-panel" aria-label="Cumulative performance"><div class="webcity-controls"><h3>Cumulative Performance</h3><select aria-label="Cumulative reporting period" onchange="setWebcityAdsPreset('cumulative',this.value,${accountId})"><option value="inception" ${webcityAdsRange.cumulativePreset==='inception'?'selected':''}>From Inception</option><option value="custom" ${webcityAdsRange.cumulativePreset==='custom'?'selected':''}>Custom</option></select></div>
+            ${webcityAdsRange.cumulativePreset==='custom' ? custom('cumulative',data.cumulative) : ''}${table(data.cumulative,'Cumulative')}</section></div>
+            <p class="webcity-note">From inception starts 4 December 2026. Today is provisional; cumulative totals end yesterday. CPL = Meta Spend ÷ Lead; no leads means CPL is unavailable.</p>
+            <button type="button" class="btn btn-secondary" onclick="renderMantriWebcityPerformance(${accountId})">Refresh advertising report</button><span id="webcityAdsError" class="webcity-error" role="alert"></span>`;
+        } catch (error) {
+            if (selectedAccountId === accountId && request === webcityAdsRequest && host === $('webcityAdvertising')) {
+                host.innerHTML = '<p role="alert">Advertising report could not load.</p><button class="btn btn-secondary" type="button" onclick="renderMantriWebcityPerformance('+accountId+')">Retry advertising report</button>';
+                host.querySelector('p').textContent = 'Advertising report could not load: '+error.message;
+            }
+        } finally { host.removeAttribute('aria-busy'); }
+    }
+
+    function setWebcityAdsPreset(kind, preset, accountId) {
+        if (accountId !== selectedAccountId) return;
+        if (preset === 'custom') {
+            const params = webcityAdsParams();
+            webcityAdsRange[kind+'Start'] = params[kind==='daily' ? 'daily_start' : 'cumulative_start'];
+            webcityAdsRange[kind+'End'] = params[kind==='daily' ? 'daily_end' : 'cumulative_end'];
+        }
+        webcityAdsRange[kind+'Preset'] = preset;
+        return renderMantriWebcityPerformance(accountId);
+    }
+
+    function applyWebcityAdsRange(event, kind, accountId) {
+        event.preventDefault();
+        if (accountId !== selectedAccountId) return;
+        const fields = event.currentTarget.elements;
+        const start=fields.namedItem('start').value, end=fields.namedItem('end').value;
+        if (!start || !end || start < '2026-12-04' || start > end || end > webcityAdsDates().today) {
+            $('webcityAdsError').textContent='Select dates from 4 December 2026 through today, with From on or before To.';
+            return;
+        }
+        webcityAdsRange[kind+'Start']=start;
+        webcityAdsRange[kind+'End']=end;
+        return renderMantriWebcityPerformance(accountId);
+    }
+
     async function renderMantriWebcityCounts(account, range = null) {
         const accountId = account.id;
         try {
@@ -3150,7 +3255,7 @@
             mantriSelectedRange = {start:data.start || data.rows[0]?.date, end:data.end || data.through};
             const count = value => value === null || value === undefined ? '—' : Number(value).toLocaleString('en-IN');
             const day = value => value.split('-').reverse().join('-');
-            $('reportContent').innerHTML = `<section id="mantriDailyMis" style="max-width:760px;margin:16px auto">
+            $('reportContent').innerHTML = `<section id="webcityAdvertising" aria-label="Webcity advertising performance"><p role="status">Loading advertising performance…</p></section><h2 style="font-size:20px">Calls and CRM Leads</h2><section id="mantriDailyMis" style="max-width:760px;margin:16px auto">
                 <style>
                     #mantriDailyMis table {width:100%;border-collapse:collapse;table-layout:fixed;background:var(--color-bg-card);font-size:clamp(14px,1.6vw,19px)}
                     #mantriDailyMis th,#mantriDailyMis td {border:1px solid var(--color-text-secondary);padding:10px 6px;text-align:center;color:var(--color-text-primary);height:44px;box-sizing:border-box;line-height:22px}
@@ -3196,6 +3301,7 @@
             </section>`;
             const scrollArea = $('mantriDailyMis').querySelector('.mantri-scroll');
             scrollArea.scrollTop = scrollArea.scrollHeight;
+            await renderMantriWebcityPerformance(accountId);
         } catch (error) {
             if (selectedAccountId === accountId) {
                 $('reportContent').innerHTML = '<p id="mantriLoadError" role="alert"></p>';

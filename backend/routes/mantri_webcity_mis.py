@@ -23,6 +23,41 @@ BASELINE = [
 BASELINE_CHECKED = '2026-11-22T14:37:31+00:00'
 
 
+@router.get('/{account_id}/performance')
+def advertising_performance(account_id: int, daily_start: date | None = None,
+                            daily_end: date | None = None, cumulative_start: date | None = None,
+                            cumulative_end: date | None = None, db: Session = Depends(get_db),
+                            user=Depends(get_current_user_required)):
+    from backend.services.mantri_performance import (
+        INCEPTION, build_section, reporting_ranges, fetch_meta_insights,
+    )
+    access(account_id, db, user)
+    try:
+        daily, cumulative = reporting_ranges(daily_start, daily_end, cumulative_start, cumulative_end)
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+    account = db.query(Account).filter_by(id=account_id).first()
+    insights, source, message = None, None, ''
+    try:
+        insights, source = fetch_meta_insights(account, min(daily[0], cumulative[0]), max(daily[1], cumulative[1]))
+        daily_section = build_section(insights, *daily)
+        cumulative_section = build_section(insights, *cumulative)
+    except ValueError as error:
+        message = str(error)
+    except Exception:
+        # Provider errors can contain access tokens; do not include them in the response.
+        message = 'Meta reporting is unavailable. Check the Webcity Meta connection and retry.'
+    if message:
+        daily_section = build_section(None, *daily)
+        cumulative_section = build_section(None, *cumulative)
+    return {'daily': daily_section, 'cumulative': cumulative_section,
+            'status': 'unavailable' if message else 'live', 'message': message,
+            'source': source, 'inception': INCEPTION.isoformat(), 'timezone': 'Asia/Kolkata',
+            'generated_at': datetime.now(timezone.utc).isoformat(),
+            'lead_basis': 'Meta-reported leads', 'spend_basis': 'Meta base spend, excluding GST',
+            'google_status': 'Not included; Meta-only report'}
+
+
 def access(account_id, db, user, edit=False):
     admin = user.role in ('admin', 'superadmin')
     if not admin and (edit or not user.access_insightdesk or not db.query(

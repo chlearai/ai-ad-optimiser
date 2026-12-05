@@ -28,7 +28,7 @@ w.fetch=async (url,opts)=>{requests.push({url,opts});return {ok:true,json:async(
     w.document.getElementById('mantriFrom').value='2026-11-19';
     w.document.getElementById('mantriTo').value='2026-11-21';
     await w.applyMantriRange({preventDefault(){}},42);
-    assert.match(requests.at(-1).url,/start=2026-11-19&end=2026-11-21/);
+    assert.match(requests.filter(r=>r.url.includes('/daily-counts')).at(-1).url,/start=2026-11-19&end=2026-11-21/);
     data={...data,rows:[{date:'2026-11-22',inbound:null,outbound:null,leads:null,checked_at:null}],totals:{inbound:null,outbound:null,leads:null},complete:false,through:'2026-11-22',can_update:false};
     await w.renderMantriWebcityCounts({id:42});
     assert.equal(w.document.querySelectorAll('#mantriCountsForm').length,0);
