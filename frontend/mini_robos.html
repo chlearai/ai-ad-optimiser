@@ -132,9 +132,6 @@
         .panel, .agent-row { border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg-card); min-width: 0; padding: .875rem; }
         .agent-row { display: grid; grid-template-columns: minmax(13rem, 1.1fr) minmax(11rem, 1fr) minmax(10rem, .8fr) minmax(11rem, .8fr); gap: .75rem; }
         .agent-row > div { min-width: 0; overflow-wrap: anywhere; }
-        .account-toggle { display: flex; align-items: center; flex-wrap: wrap; gap: .625rem; width: 100%; text-align: left; }
-        .account-chevron { font-size: 1.25em; line-height: 1; }
-        .account-toggle[aria-expanded="true"] .account-chevron { transform: rotate(90deg); }
         .label { display: block; color: var(--color-text-secondary); font-size: .8125rem; }
         button, input, select, textarea { font: inherit; color: inherit; background: var(--color-bg-input); border: 1px solid var(--color-border-input); border-radius: var(--radius-sm); padding: .375rem .625rem; max-width: 100%; }
         textarea { width: 100%; resize: vertical; }
@@ -166,12 +163,141 @@
             position: fixed; inset: 0 0 0 auto; margin: 0; height: 100dvh; max-height: none;
             width: min(42rem, 100%); max-width: 100%; padding: 1.25rem;
         }
+
+        @font-face {
+            font-family: Geist; font-weight: 400 800; font-display: swap;
+            src: url('/static/auto-agents/geist.woff2') format('woff2');
+        }
+        .agents-home {
+            --color-bg-page: #edf4f7;
+            --color-bg-card: #fdfefe;
+            --color-bg-card-hover: #f0f6f8;
+            --color-bg-input: #fdfefe;
+            --color-border: #cbd9e2;
+            --color-border-input: #abbecb;
+            --color-border-focus: #08776e;
+            --color-text-primary: #102438;
+            --color-text-secondary: #455468;
+            --color-accent-light: #def3ef;
+            --color-accent-text: #006459;
+            --status-selected: #08776e;
+            --status-selected-text: #fff;
+            --status-neutral: #e2e9ef;
+            font-family: Geist, system-ui, sans-serif;
+        }
+        .dark-mode .agents-home {
+            color-scheme: dark;
+            --color-bg-page: #101b26;
+            --color-bg-card: #172533;
+            --color-bg-card-hover: #233649;
+            --color-bg-input: #172533;
+            --color-border: #344a60;
+            --color-border-input: #61788d;
+            --color-border-focus: #70d4c8;
+            --color-text-primary: #f0f7fa;
+            --color-text-secondary: #c2d0df;
+            --color-accent-light: #173e40;
+            --color-accent-text: #8ce3d8;
+            --status-selected: #70d4c8;
+            --status-selected-text: #102830;
+            --status-neutral: #293e51;
+        }
+        .agents-home header { background: var(--color-bg-page); padding-block: .75rem; border-bottom: 0; }
+        .agents-home nav { font-size: .875rem; color: var(--color-text-secondary); }
+        .agents-home nav a:first-child { color: inherit; }
+        .agents-home nav [aria-current] { color: var(--color-text-primary); font-weight: 650; text-decoration: none; }
+        .agents-home main { padding-top: 1rem; gap: 1.25rem; }
+        .agents-home h1 {
+            font-size: clamp(2rem, 4vw, 3rem); font-weight: 780; line-height: 1.05;
+            letter-spacing: -.04em; margin-bottom: .25rem;
+        }
+        .agents-home #content { gap: 1rem; }
+        .status-filters { display: flex; flex-wrap: wrap; gap: .5rem; }
+        .status-filters button {
+            flex: 1 0 auto; display: flex; justify-content: center; align-items: center; gap: .375rem;
+            min-height: 2.625rem; font-size: .875rem; font-weight: 650;
+        }
+        .status-filters button[data-active-status="on_track"]:not([aria-pressed="true"]) {
+            color: var(--color-success-text); background: var(--color-success-light);
+        }
+        .status-filters button[data-active-status="failing"]:not([aria-pressed="true"]),
+        .status-filters button[data-active-status="missed"]:not([aria-pressed="true"]) {
+            color: var(--color-danger-text); background: var(--color-danger-light);
+        }
+        .status-filters button[aria-pressed="true"] {
+            color: var(--status-selected-text); background: var(--status-selected); border-color: var(--status-selected);
+        }
+        .status-count { font-variant-numeric: tabular-nums; }
+        .agents-home .filters {
+            display: grid; grid-template-columns: minmax(12rem, 2.2fr) repeat(3, minmax(0, 1fr));
+            gap: .625rem;
+        }
+        .agents-home .filters label { position: relative; min-width: 0; }
+        .agents-home .filters :is(input, select) { width: 100%; min-height: 2.625rem; }
+        .agents-home .filters input::placeholder { color: var(--color-text-secondary); opacity: 1; }
+        .search-filter input { padding-inline-start: 2.125rem; }
+        .search-filter::before, .search-filter::after {
+            content: ''; position: absolute; pointer-events: none; color: var(--color-text-secondary);
+        }
+        .search-filter::before {
+            inset-inline-start: .75rem; top: .8rem; width: .575rem; height: .575rem;
+            border: 1.5px solid currentColor; border-radius: 50%;
+        }
+        .search-filter::after {
+            inset-inline-start: 1.3rem; top: 1.44rem; width: .35rem;
+            border-top: 1.5px solid currentColor; transform: rotate(45deg);
+        }
+        .account-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
+        .account-heading h2 { font-size: 1.625rem; letter-spacing: -.025em; }
+        .account-heading button {
+            font-size: .875rem; font-weight: 650; min-height: 2.5rem; color: var(--color-accent-text);
+            background: transparent; border-color: transparent;
+        }
+        .account-heading button:hover { background: var(--color-accent-light); }
+        .account-list {
+            border: 1px solid var(--color-border); border-radius: var(--radius-lg);
+            background: var(--color-bg-card);
+        }
+        .account-columns, .account-toggle {
+            display: grid; align-items: center; grid-template-columns: minmax(0, 1.9fr) minmax(3.5rem, .55fr) minmax(0, 1.3fr);
+            gap: .875rem; padding: .75rem 1rem;
+        }
+        .account-columns {
+            color: var(--color-text-secondary); background: var(--color-bg-card-hover);
+            border-radius: var(--radius-lg) var(--radius-lg) 0 0; font-size: .875rem; font-weight: 650;
+        }
+        .account-columns > :first-child { padding-left: 1.25rem; }
+        .account-toggle {
+            width: 100%; min-height: 3.25rem; text-align: left; background: transparent;
+            border: 0; border-top: 1px solid var(--color-border); border-radius: 0;
+        }
+        .account-toggle:focus-visible { outline-offset: -3px; }
+        .account-list > div:last-child > :last-child .account-toggle[aria-expanded="false"] { border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+        .account-name { display: flex; align-items: center; gap: .5rem; overflow-wrap: anywhere; }
+        .account-chevron { width: .75rem; flex: none; line-height: 1; font-size: 1.375rem; }
+        .account-toggle[aria-expanded="true"] .account-chevron { transform: rotate(90deg); }
+        .account-count { font-weight: 650; font-variant-numeric: tabular-nums; }
+        .account-statuses { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; }
+        .account-status {
+            border-radius: var(--radius-sm); padding: .125rem .5rem; background: var(--status-neutral);
+            color: var(--color-text-secondary); font-size: .8125rem; font-weight: 650;
+        }
+        .account-status.on_track { color: var(--color-success-text); background: var(--color-success-light); }
+        .account-status.failing, .account-status.missed { color: var(--color-danger-text); background: var(--color-danger-light); }
+        .account-status.late { color: var(--color-warning-text); background: var(--color-warning-light); }
+        .account-body, .account-empty { padding: .75rem 1rem; background: var(--color-bg-card-hover); }
+        .account-list > div:last-child > :last-child .account-body, .account-empty { border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+        .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+        @media (max-width: 44rem) {
+            .agents-home .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .account-columns, .account-toggle { grid-template-columns: minmax(0, 1.5fr) 3rem minmax(0, 1fr); padding-inline: .625rem; gap: .5rem; }
+        }
         @media (max-width: 64rem) { .agent-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
         @media (max-width: 36rem) { .agent-row { grid-template-columns: minmax(0, 1fr); } }
     </style>
 </head>
 <body>
-    <header><nav aria-label="Breadcrumb"><a href="/">Operations hub</a><span aria-hidden="true">/</span><a href="/auto-agents">Auto Agents</a></nav></header>
+    <header><nav aria-label="Breadcrumb"><a href="/">Operations hub</a><span aria-hidden="true">/</span><a href="/auto-agents" id="agents-crumb">Auto Agents</a></nav></header>
     <main class="stack">
         <div><h1 id="title">Auto Agents</h1><p id="subtitle" class="muted">Agent control room</p></div>
         <p id="notice" role="status">Loading Auto Agents…</p>
@@ -366,12 +492,8 @@
             return Array.from(accounts, ([key, { name, rows }]) => {
                 const counts = new Map();
                 for (const row of rows) counts.set(row.status, (counts.get(row.status) || 0) + 1);
-                const summary = [rows.length + (rows.length === 1 ? ' agent' : ' agents')];
-                for (const status of ['on_track', 'failing', 'missed', 'late', 'no_signal', 'paused']) {
-                    if (counts.has(status)) summary.push(counts.get(status) + ' ' + labels[status].toLowerCase());
-                }
-                return { key: String(key), name,
-                    rows, summary: summary.join(' · '), problem: ['failing', 'missed', 'late'].some(status => counts.has(status)) };
+                return { key: String(key), name, rows, counts,
+                    problem: ['failing', 'missed', 'late'].some(status => counts.has(status)) };
             }).sort((a, b) => Number(a.key === 'other') - Number(b.key === 'other')
                 || Number(b.problem) - Number(a.problem) || a.name.localeCompare(b.name));
         }
@@ -394,11 +516,13 @@
             const statusBar = byId('statuses');
             statusBar.replaceChildren(...[['', 'All'], ...Object.entries(labels)].map(([value, name]) => {
                 const count = agents.filter(row => !value || row.status === value).length;
-                const control = button(name + ' (' + count + ')', () => {
+                const control = button(null, () => {
                     selectedStatus = value;
                     renderList();
                     statusBar.querySelector('[aria-pressed="true"]').focus();
                 });
+                control.append(el('span', name), el('span', String(count), 'status-count'));
+                if (value && count) control.setAttribute('data-active-status', value);
                 control.setAttribute('aria-pressed', String(value === selectedStatus));
                 return control;
             }));
@@ -426,7 +550,7 @@
             }
             const accounts = groupAgents(rows, visibleProjects);
             listing.replaceChildren(...accounts.map(account => {
-                const panel = group('stack compact', ...(account.rows.length ? account.rows.map(renderRow)
+                const panel = group('account-body stack compact', ...(account.rows.length ? account.rows.map(renderRow)
                     : [el('p', 'No agents yet.', 'muted')]));
                 panel.id = 'account-robos-' + account.key;
                 const toggle = el('button', null, 'account-toggle');
@@ -434,7 +558,18 @@
                 toggle.setAttribute('aria-controls', panel.id);
                 const chevron = el('span', '›', 'account-chevron');
                 chevron.setAttribute('aria-hidden', 'true');
-                toggle.append(chevron, el('strong', account.name), el('span', account.summary, 'muted'));
+                const count = el('span', String(account.rows.length), 'account-count');
+                count.append(el('span', account.rows.length === 1 ? ' agent' : ' agents', 'visually-hidden'));
+                const badges = el('span', null, 'account-statuses');
+                for (const status of ['on_track', 'failing', 'missed', 'late', 'no_signal', 'paused']) {
+                    if (!account.counts.has(status)) continue;
+                    badges.append(el('span', account.counts.get(status) + ' ' + labels[status].toLowerCase(),
+                        'account-status ' + status));
+                }
+                if (!account.counts.size) badges.append(el('span', '—', 'muted'));
+                const name = el('span', null, 'account-name');
+                name.append(chevron, el('strong', account.name));
+                toggle.append(name, count, badges);
                 const expanded = Boolean(query) || expandedAccounts.has(account.key);
                 toggle.setAttribute('aria-expanded', String(expanded));
                 panel.hidden = !expanded;
@@ -444,30 +579,42 @@
                     else expandedAccounts.delete(account.key);
                     showAccountRows(toggle, expanded);
                 });
-                return group('stack compact', toggle, panel);
+                return group('', toggle, panel);
             }));
-            if (!accounts.length) listing.append(el('p', 'No agents match these filters.', 'muted'));
+            if (!accounts.length) listing.append(el('p', 'No agents match these filters.', 'account-empty muted'));
         }
 
         function home() {
-            const status = group('actions');
+            document.body.classList.add('agents-home');
+            byId('agents-crumb').setAttribute('aria-current', 'page');
+            const status = group('status-filters');
+            status.setAttribute('role', 'group');
             status.id = 'statuses';
             status.setAttribute('aria-label', 'Filter by status');
             filters = {};
             const controls = group('filters');
             for (const [key, title] of [['search', 'Search'], ['client', 'Client'], ['type', 'Type'], ['source', 'Runs on']]) {
                 const field = el(key === 'search' ? 'input' : 'select');
-                if (key === 'search') field.type = 'search';
-                else field.append(new Option('All', ''));
+                if (key === 'search') {
+                    field.type = 'search';
+                    field.placeholder = 'Search agents';
+                }
+                else field.append(new Option(title, ''));
                 filters[key] = field;
                 field.addEventListener(key === 'search' ? 'input' : 'change', renderList);
-                controls.append(label(title, field));
+                const filterLabel = el('label', null, key === 'search' ? 'search-filter' : '');
+                filterLabel.append(el('span', title, 'visually-hidden'), field);
+                controls.append(filterLabel);
             }
-            listing = group('stack');
+            listing = group('');
             const groupControls = group('actions',
                 button('Expand all', () => setAllAccounts(true)),
                 button('Collapse all', () => setAllAccounts(false)));
-            content.replaceChildren(status, controls, groupControls, listing);
+            const columns = group('account-columns', ...['Client', 'Agents', 'Status'].map(title => el('span', title)));
+            columns.setAttribute('aria-hidden', 'true');
+            content.replaceChildren(status, controls,
+                group('account-heading', el('h2', 'Client groups'), groupControls),
+                group('account-list', columns, listing));
             window.addEventListener('pageshow', event => {
                 if (!event.persisted) return;
                 expandedAccounts.clear();
