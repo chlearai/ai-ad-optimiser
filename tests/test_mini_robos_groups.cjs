@@ -40,15 +40,15 @@ const rows = [
 const groups = context.groupAgents(rows);
 assert.deepEqual(Array.from(groups, group => group.name), ['Bravo', 'Zulu', 'Alpha', 'Zulu', 'Other (admin only)']);
 assert.deepEqual(Array.from(groups[1].rows, row => row.slug), ['zulu-missed', 'zulu-good']);
-assert.equal(groups[1].summary, '2 agents · 1 on track · 1 missed');
-assert.equal(groups[2].summary, '1 agent · 1 on track');
+assert.deepEqual(Array.from(groups[1].counts, pair => Array.from(pair)), [['missed', 1], ['on_track', 1]]);
+assert.deepEqual(Array.from(groups[2].counts, pair => Array.from(pair)), [['on_track', 1]]);
 assert.equal(context.groupAgents([]).length, 0);
 const projectGroups = context.groupAgents([
     {account_id: 11, client: 'DSU', slug: 'dsu-first', status: 'on_track'},
     {account_id: 11, client: 'DSU', slug: 'dsu-second', status: 'on_track'},
 ], [{id: 11, name: 'DSU'}, {id: 12, name: 'DSI'}]);
-assert.deepEqual(Array.from(projectGroups, group => [group.name, group.summary, group.rows.length]),
-    [['DSI', '0 agents', 0], ['DSU', '2 agents · 2 on track', 2]]);
+assert.deepEqual(Array.from(projectGroups, group => [group.name, group.counts.size, group.rows.length]),
+    [['DSI', 0, 0], ['DSU', 1, 2]]);
 const special = context.groupAgents([
     {account_id: null, slug: 'unassigned', status: 'on_track'},
     {account_id: 5, client: 'The Little Gym (TLG)', slug: 'tlg-lead-routing', status: 'on_track'},
@@ -65,10 +65,20 @@ vm.runInContext(`
     filters = Object.fromEntries(['search', 'client', 'type', 'source'].map(key => [key, {value: ''}]));
     renderList();
 `, context);
+const statusButtons = nodes.get('statuses').children;
+assert.deepEqual(statusButtons.map(control => control.children.map(child => child.textContent)),
+    [['All', '1'], ['Failing', '0'], ['Missed', '0'], ['Late', '0'],
+     ['No signal', '0'], ['Paused', '0'], ['On track', '1']]);
+assert.equal(statusButtons[0].getAttribute('aria-pressed'), 'true');
 const group = () => nodes.get('test-list').children[0];
 const expanded = () => group().children[0].getAttribute('aria-expanded');
 assert.equal(expanded(), 'false', 'A fresh page ignores the old expanded preference');
 assert.equal(group().children[1].hidden, true);
+const columns = group().children[0].children;
+assert.equal(columns[0].children[1].textContent, 'Alpha');
+assert.equal(columns[1].textContent, '1');
+assert.equal(columns[2].children[0].textContent, '1 on track');
+assert.equal(columns[2].children[0].className, 'account-status on_track');
 group().children[0].click();
 context.renderList();
 assert.equal(expanded(), 'true', 'A refresh of the list keeps the current page state');
@@ -81,7 +91,8 @@ assert.equal(expanded(), 'false');
 context.setAllAccounts(true);
 assert.equal(expanded(), 'true');
 vm.runInContext("agents = []; projects = [{id: 12, name: 'DSI'}]; renderList()", context);
-assert.equal(group().children[0].children[1].textContent, 'DSI');
+assert.equal(group().children[0].children[0].children[1].textContent, 'DSI');
+assert.equal(group().children[0].children[1].textContent, '0');
 assert.equal(group().children[1].children[0].textContent, 'No agents yet.');
 context.setAllAccounts(true);
 context.renderList();
