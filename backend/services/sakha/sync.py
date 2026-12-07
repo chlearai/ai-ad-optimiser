@@ -7,7 +7,7 @@ from time import monotonic
 from uuid import uuid4
 
 import requests
-from sqlalchemy import func, or_, update
+from sqlalchemy import func, literal, or_, select, union_all, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from backend.db.database import SessionLocal
@@ -38,7 +38,7 @@ RECORDS = {
 FIELDS = {
     "pipelines": "id name stages",
     "users": "id name role active updated_at deleted_at",
-    "persons": "id display_name created_at updated_at deleted_at source source_connector_id campaign utm_source utm_medium utm_campaign owner_user_id lifecycle_status",
+    "persons": "id display_name created_at updated_at deleted_at source source_connector_id campaign utm_source utm_medium utm_campaign owner_user_id lifecycle_status is_test",
     "deals": "id person_id pipeline_id stage_id status value currency lost_reason owner_user_id created_at updated_at won_at lost_at deleted_at",
     "deal-stage-events": "id deal_id from_stage_id to_stage_id changed_at changed_by_user_id",
     "activities": "id person_id deal_id type direction actor user_id outcome occurred_at updated_at deleted_at duration_seconds",
@@ -80,9 +80,17 @@ def ensure_mantri(db):
     return client.id
 
 
-def read_snapshot(db, client_id, mode):
-    return {key: [row.data for row in db.query(model).filter_by(sakha_client_id=client_id, data_mode=mode)]
-            for key, model in RECORDS.items()}
+def read_snapshot(db, client_id, mode, keys=RECORDS):
+    snapshot = {key: [] for key in keys}
+    queries = []
+    for key in snapshot:
+        model = RECORDS[key]
+        queries.append(select(literal(key), model.data).where(
+            model.sakha_client_id == client_id, model.data_mode == mode,
+        ))
+    for key, data in db.execute(union_all(*queries)):
+        snapshot[key].append(data)
+    return snapshot
 
 
 def empty_snapshot():

@@ -97,5 +97,38 @@ class SakhaAccessTests(unittest.TestCase):
             self.assertIn("Sample data", response.text)
 
 
+    def test_insightdesk_ageing_uses_only_the_live_account_snapshot(self):
+        from backend.db import database
+        from backend.db.sakha_models import SakhaClient, SakhaPerson
+        from backend.services.sakha.client import as_utc
+        from backend.services.sakha.sync import clean_row
+
+        with database.SessionLocal() as db:
+            tenant = db.query(SakhaClient).filter_by(slug="mantri-webcity").one()
+            path = f"/api/mantri-webcity/{tenant.account_id}/lead-ageing"
+            tenant.last_sync_mode = "live"
+            tenant.last_sync_at = as_utc("2026-12-07T04:00:00Z")
+            for mode, person_id, is_test in (
+                ("live", "real", False), ("live", "test", True), ("sample", "sample-only", False),
+            ):
+                data = clean_row("persons", {"id": person_id, "created_at": "2026-12-06T04:00:00Z",
+                                             "lifecycle_status": "new", "is_test": is_test})
+                db.add(SakhaPerson(sakha_client_id=tenant.id, data_mode=mode, sakhaa_id=person_id, data=data))
+            db.commit()
+
+        self.assertEqual(self.client.get(path).status_code, 401)
+        self.assertEqual(self.client.get(path, headers=self.headers("unassigned")).status_code, 403)
+        self.assertEqual(self.client.get(path, headers=self.headers("admin")).json()["status"], "unavailable")
+        with patch.dict(os.environ, {"SAKHA_DATA_MODE": "live", "SAKHAA_MANTRI_WEBCITY_KEY": "unit-key",
+                                     "SAKHAA_MANTRI_WEBCITY_SECRET": "unit-secret"}):
+            response = self.client.get(path, headers=self.headers("admin"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        report = response.json()
+        self.assertEqual(report["as_of"], "2026-12-07T04:00:00Z")
+        self.assertEqual(report["totals"], {"counts": [1, 0, 0, 0, 0], "total": 1})
+        self.assertNotIn("person_id", response.text)
+
+
 if __name__ == "__main__":
     unittest.main()

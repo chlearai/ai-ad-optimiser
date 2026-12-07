@@ -2,7 +2,7 @@
 from datetime import date, datetime, timedelta, timezone
 import json
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from backend.db.database import get_db
@@ -56,6 +56,31 @@ def advertising_performance(account_id: int, daily_start: date | None = None,
             'generated_at': datetime.now(timezone.utc).isoformat(),
             'lead_basis': 'Meta-reported leads', 'spend_basis': 'Meta base spend, excluding GST',
             'google_status': 'Not included; Meta-only report'}
+
+
+@router.get('/{account_id}/lead-ageing')
+def lead_ageing(account_id: int, response: Response, db: Session = Depends(get_db),
+                user=Depends(get_current_user_required)):
+    from backend.db.sakha_models import SakhaClient
+    from backend.services.sakha.ageing import AGEING_RECORDS, build_lead_ageing
+    from backend.services.sakha.client import as_utc, config_for, iso
+    from backend.services.sakha.sync import MANTRI_SLUG, read_snapshot
+
+    access(account_id, db, user)
+    response.headers['Cache-Control'] = 'no-store'
+    client = db.query(SakhaClient).filter_by(account_id=account_id, slug=MANTRI_SLUG).first()
+    if not client or config_for(client.slug, client.base_url).mode != 'live':
+        return {'status': 'unavailable', 'message': 'Live Sakhaa reporting is not connected for Mantri Webcity.'}
+
+    as_of = as_utc(client.last_sync_at) if client.last_sync_mode == 'live' else None
+    if as_of is None:
+        return {'status': 'unavailable', 'message': 'Waiting for the first successful Sakhaa sync.'}
+
+    snapshot = read_snapshot(db, client.id, 'live', AGEING_RECORDS)
+    stale = (datetime.now(timezone.utc) - as_of >= timedelta(minutes=30)
+             or (client.sync_attempt_mode == 'live' and client.last_sync_ok is False))
+    return {**build_lead_ageing(snapshot, as_of), 'status': 'stale' if stale else 'live',
+            'as_of': iso(as_of)}
 
 
 def access(account_id, db, user, edit=False):

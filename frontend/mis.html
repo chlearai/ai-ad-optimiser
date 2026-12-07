@@ -3249,6 +3249,74 @@
         return renderMantriWebcityPerformance(accountId);
     }
 
+    function webcityLeadAgeingSection(accountId) {
+        return `<section id="webcityLeadAgeing" class="card" aria-labelledby="webcityLeadAgeingTitle">
+            <style>
+                #webcityLeadAgeing {margin:24px 0}
+                #webcityLeadAgeing .ageing-header {display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+                #webcityLeadAgeing h2 {margin:0;font-size:20px}
+                #webcityLeadAgeing .ageing-scroll {overflow-x:auto;margin-top:12px}
+                #webcityLeadAgeing table {width:100%;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums}
+                #webcityLeadAgeing th,#webcityLeadAgeing td {border:1px solid var(--color-border);padding:9px 12px;text-align:right}
+                #webcityLeadAgeing th[scope=row],#webcityLeadAgeing th:nth-child(2) {text-align:left}
+                #webcityLeadAgeing thead th {background:#740f30;color:#fff}
+                #webcityLeadAgeing tbody th {font-weight:500}
+                #webcityLeadAgeing tfoot {background:#faedf1;color:#591025;font-weight:700}
+                html.dark-mode #webcityLeadAgeing tfoot {background:#442633;color:#ffe1eb}
+                #webcityLeadAgeing p {margin:8px 0;color:var(--color-text-secondary);font-size:13px}
+            </style>
+            <div class="ageing-header">
+                <h2 id="webcityLeadAgeingTitle">CRM Lead Ageing</h2>
+                <button type="button" class="btn btn-secondary" onclick="renderMantriWebcityLeadAgeing(${accountId})"
+                        aria-label="Refresh CRM lead ageing">Refresh</button>
+            </div>
+            <p>All CRM People across sources and projects. Test leads excluded.</p>
+            <p class="ageing-status" role="status">Loading CRM lead ageing…</p>
+            <div class="ageing-results"></div>
+        </section>`;
+    }
+
+    async function renderMantriWebcityLeadAgeing(accountId) {
+        const host = $('webcityLeadAgeing');
+        if (!host || selectedAccountId !== accountId) return;
+        const refresh = host.querySelector('button');
+        if (refresh.disabled) return;
+        const status = host.querySelector('.ageing-status');
+        const results = host.querySelector('.ageing-results');
+        refresh.disabled = true;
+        try {
+            const report = await api('GET', `/mantri-webcity/${accountId}/lead-ageing`);
+            if (selectedAccountId !== accountId || host !== $('webcityLeadAgeing')) return;
+            if (!['live', 'stale'].includes(report.status)) {
+                status.textContent = report.message || 'Live CRM lead ageing is unavailable.';
+                results.textContent = '';
+                return;
+            }
+            const asOf = new Date(report.as_of).toLocaleString('en-IN', {timeZone:'Asia/Kolkata'});
+            status.textContent = `${report.status === 'stale' ? 'Sync delayed. ' : ''}Last synced ${asOf} IST`;
+            const count = value => Number(value).toLocaleString('en-IN');
+            const cells = values => values.map(value => `<td>${count(value)}</td>`).join('');
+            results.innerHTML = `<div class="ageing-scroll" tabindex="0" role="region" aria-label="CRM lead ageing table">
+                <table aria-labelledby="webcityLeadAgeingTitle">
+                    <thead><tr><th scope="col">Sl No</th><th scope="col">Lead stage</th>
+                        ${report.buckets.map(label => `<th scope="col">${escapeHtml(label)}</th>`).join('')}
+                        <th scope="col">Total</th></tr></thead>
+                    <tbody>${report.rows.map((row, index) => `<tr><td>${index + 1}</td>
+                        <th scope="row">${escapeHtml(row.stage)}</th>${cells(row.counts)}<td>${count(row.total)}</td></tr>`).join('')}</tbody>
+                    <tfoot><tr><th scope="row" colspan="2">Total CRM People</th>
+                        ${cells(report.totals.counts)}<td>${count(report.totals.total)}</td></tr></tfoot>
+                </table></div>
+                <p>Ageing uses time in the current deal stage when available. Otherwise it uses days since the Person record was created.</p>`;
+        } catch {
+            if (selectedAccountId === accountId && host === $('webcityLeadAgeing')) {
+                status.textContent = 'Could not refresh CRM lead ageing. Try again.';
+                results.textContent = '';
+            }
+        } finally {
+            refresh.disabled = false;
+        }
+    }
+
     async function renderMantriWebcityCounts(account, range = null) {
         const accountId = account.id;
         try {
@@ -3258,7 +3326,7 @@
             mantriSelectedRange = {start:data.start || data.rows[0]?.date, end:data.end || data.through};
             const count = value => value === null || value === undefined ? '—' : Number(value).toLocaleString('en-IN');
             const day = value => value.split('-').reverse().join('-');
-            $('reportContent').innerHTML = `<section id="webcityAdvertising" aria-label="Webcity advertising performance"><p role="status">Loading advertising performance…</p></section><h2 style="font-size:20px">Calls and CRM Leads</h2><section id="mantriDailyMis" style="max-width:760px;margin:16px auto">
+            $('reportContent').innerHTML = `<section id="webcityAdvertising" aria-label="Webcity advertising performance"><p role="status">Loading advertising performance…</p></section>${webcityLeadAgeingSection(accountId)}<h2 style="font-size:20px">Calls and CRM Leads</h2><section id="mantriDailyMis" style="max-width:760px;margin:16px auto">
                 <style>
                     #mantriDailyMis table {width:100%;border-collapse:collapse;table-layout:fixed;background:var(--color-bg-card);font-size:clamp(14px,1.6vw,19px)}
                     #mantriDailyMis th,#mantriDailyMis td {border:1px solid var(--color-text-secondary);padding:10px 6px;text-align:center;color:var(--color-text-primary);height:44px;box-sizing:border-box;line-height:22px}
@@ -3304,11 +3372,12 @@
             </section>`;
             const scrollArea = $('mantriDailyMis').querySelector('.mantri-scroll');
             scrollArea.scrollTop = scrollArea.scrollHeight;
-            await renderMantriWebcityPerformance(accountId);
+            await Promise.all([renderMantriWebcityPerformance(accountId), renderMantriWebcityLeadAgeing(accountId)]);
         } catch (error) {
             if (selectedAccountId === accountId) {
-                $('reportContent').innerHTML = '<p id="mantriLoadError" role="alert"></p>';
+                $('reportContent').innerHTML = webcityLeadAgeingSection(accountId) + '<p id="mantriLoadError" role="alert"></p>';
                 $('mantriLoadError').textContent = 'Could not load Mantri MIS: ' + error.message;
+                await renderMantriWebcityLeadAgeing(accountId);
             }
         }
     }
