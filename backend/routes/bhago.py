@@ -13,7 +13,7 @@ from backend.db.models import Account, AppSetting, UserAccountAssignment
 from backend.routes.auth import get_current_user_required
 
 router = APIRouter(prefix="/api/bhago", tags=["Bhago Mobility"])
-SOURCES = ("swiggy", "zomato", "qwqer", "payment_reminder", "dialed", "test", "test_lead", "test_payment", "lead_calling_report", "payment_calling_report", "client_lead_calling_report", "client_payment_reminder_report", "client_lead_calling_report_new", "client_payment_reminder_report_new")
+SOURCES = ("swiggy", "zomato", "qwqer", "payment_reminder", "dialed", "test", "test_lead", "test_payment", "lead_calling_report", "payment_calling_report", "client_lead_calling_report", "client_payment_reminder_report", "client_lead_calling_report_new", "client_payment_reminder_report_new", "ncr_lead_data", "ncr_lead_client_report")
 TEST_SOURCES = ("test", "test_lead", "test_payment")
 
 
@@ -33,13 +33,22 @@ def setting_key(account_id, source):
     return f"bhago:{account_id}:sheet:{source}"
 
 
-def validate_sheet_url(value):
+def validate_sheet_url(value, source=None):
     value = value.strip()
     if not value:
         return ""
-    parsed = urlparse(value)
+    try:
+        parsed = urlparse(value)
+    except ValueError:
+        raise HTTPException(400, "Enter a valid sheet link") from None
+    if (source == "ncr_lead_data" and parsed.scheme == "https"
+            and parsed.netloc == "bhagomobility-my.sharepoint.com"
+            and parsed.path.startswith("/:x:/") and len(parsed.path) > len("/:x:/")):
+        return value
     if (parsed.scheme != "https" or parsed.netloc != "docs.google.com"
             or not re.fullmatch(r"/spreadsheets/d/[A-Za-z0-9_-]+(?:/.*)?", parsed.path)):
+        if source == "ncr_lead_data":
+            raise HTTPException(400, "Enter a valid Bhago SharePoint Excel or Google Sheets link")
         raise HTTPException(400, "Enter a valid Google Sheets link starting with https://docs.google.com/spreadsheets/d/")
     return value
 
@@ -58,10 +67,10 @@ def get_sheets(account_id: int, db: Session = Depends(get_db), user=Depends(get_
 
 
 @router.put("/{account_id}/sheets/{source}")
-def save_sheet(account_id: int, source: Literal["swiggy", "zomato", "qwqer", "payment_reminder", "dialed", "test", "test_lead", "test_payment", "lead_calling_report", "payment_calling_report", "client_lead_calling_report", "client_payment_reminder_report", "client_lead_calling_report_new", "client_payment_reminder_report_new"],
+def save_sheet(account_id: int, source: Literal["swiggy", "zomato", "qwqer", "payment_reminder", "dialed", "test", "test_lead", "test_payment", "lead_calling_report", "payment_calling_report", "client_lead_calling_report", "client_payment_reminder_report", "client_lead_calling_report_new", "client_payment_reminder_report_new", "ncr_lead_data", "ncr_lead_client_report"],
                body: SheetLink, db: Session = Depends(get_db), user=Depends(get_current_user_required)):
     access(account_id, db, user)
-    url = validate_sheet_url(body.url)
+    url = validate_sheet_url(body.url, source)
     # Serialize first-save inserts for this account without locking other accounts.
     db.query(Account).filter_by(id=account_id).with_for_update().first()
     key = setting_key(account_id, source)

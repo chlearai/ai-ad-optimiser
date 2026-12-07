@@ -62,7 +62,7 @@ class SheetTests(unittest.TestCase):
         self.client = TestClient(app)
 
     def test_links_persist_and_save_independently(self):
-        sources = ['swiggy', 'zomato', 'qwqer', 'payment_reminder', 'dialed', 'test', 'test_lead', 'test_payment', 'lead_calling_report', 'payment_calling_report', 'client_lead_calling_report', 'client_payment_reminder_report', 'client_lead_calling_report_new', 'client_payment_reminder_report_new']
+        sources = ['swiggy', 'zomato', 'qwqer', 'payment_reminder', 'dialed', 'test', 'test_lead', 'test_payment', 'lead_calling_report', 'payment_calling_report', 'client_lead_calling_report', 'client_payment_reminder_report', 'client_lead_calling_report_new', 'client_payment_reminder_report_new', 'ncr_lead_data', 'ncr_lead_client_report']
         self.assertEqual(self.client.get('/api/bhago/1/sheets').json()['sheets'], dict.fromkeys(sources, ''))
         for source in sources:
             url = 'https://docs.google.com/spreadsheets/d/' + source + '/edit#gid=0'
@@ -74,7 +74,7 @@ class SheetTests(unittest.TestCase):
         for source in sources[1:]:
             self.assertEqual(saved[source], reloaded[source])
         with self.Session() as db:
-            self.assertEqual(db.query(AppSetting).count(), 14)
+            self.assertEqual(db.query(AppSetting).count(), len(sources))
 
     def test_report_links_are_independent_and_cannot_queue_calls(self):
         for source in ('lead_calling_report', 'payment_calling_report', 'client_lead_calling_report', 'client_payment_reminder_report', 'client_lead_calling_report_new', 'client_payment_reminder_report_new'):
@@ -88,6 +88,25 @@ class SheetTests(unittest.TestCase):
         self.assertIn('payment_calling_report', saved['payment_calling_report'])
         with self.Session() as db:
             self.assertIsNone(db.query(AppSetting).filter_by(key='bhago:1:run:current').first())
+
+    def test_ncr_links_persist_without_becoming_run_sources(self):
+        source = 'ncr_lead_data'
+        report = 'ncr_lead_client_report'
+        base = '/api/bhago/1'
+        workbook_url = 'https://bhagomobility-my.sharepoint.com/:x:/p/example/workbook?e=example'
+        report_url = 'https://docs.google.com/spreadsheets/d/ncr-report/edit'
+        for key, url in ((source, workbook_url), (report, report_url)):
+            self.assertEqual(self.client.get(f'{base}/sheets').json()['sheets'][key], '')
+            response = self.client.put(f'{base}/sheets/{key}', json={'url': url})
+            self.assertEqual(response.status_code, 200, response.text)
+            response = self.client.post(f'{base}/run', json={'source': key, 'calling_type': 'lead'})
+            self.assertEqual(response.status_code, 422)
+        for url in (workbook_url, 'https://bhagomobility-my.sharepoint.com.example/:x:/p/file'):
+            key = report if url == workbook_url else source
+            self.assertEqual(self.client.put(f'{base}/sheets/{key}', json={'url': url}).status_code, 400)
+        saved = self.client.get(f'{base}/sheets').json()['sheets']
+        self.assertEqual(saved[source], workbook_url)
+        self.assertEqual(saved[report], report_url)
 
     def test_new_client_links_do_not_replace_existing_links(self):
         sources = ('client_lead_calling_report', 'client_payment_reminder_report')

@@ -131,7 +131,7 @@
         #bhagoSheetsWorkspace .bhago-source-icon.zomato { color:#c3304b; background:#fff0f3; }
         #bhagoSheetsWorkspace .bhago-source-icon.qwqer { color:#7050b4; background:#f3efff; }
         #bhagoSheetsWorkspace .bhago-source-icon.payment_reminder { color:#15724e; background:#e9f7ef; }
-        #bhagoSheetsWorkspace .bhago-source-icon.test_lead, #bhagoSheetsWorkspace .bhago-source-icon.lead_calling_report, #bhagoSheetsWorkspace .bhago-source-icon.client_lead_calling_report { color:#2466af; background:#eaf3ff; }
+        #bhagoSheetsWorkspace .bhago-source-icon.test_lead, #bhagoSheetsWorkspace .bhago-source-icon.lead_calling_report, #bhagoSheetsWorkspace .bhago-source-icon.client_lead_calling_report, #bhagoSheetsWorkspace .bhago-source-icon.ncr_lead_data, #bhagoSheetsWorkspace .bhago-source-icon.ncr_lead_client_report { color:#2466af; background:#eaf3ff; }
         #bhagoSheetsWorkspace .bhago-source-icon.test_payment, #bhagoSheetsWorkspace .bhago-source-icon.payment_calling_report, #bhagoSheetsWorkspace .bhago-source-icon.client_payment_reminder_report { color:#15724e; background:#e9f7ef; }
         #bhagoSheetsWorkspace .bhago-source-header h3 { font-size:14px; font-weight:700; letter-spacing:.01em; margin:0; }
         #bhagoSheetsWorkspace .bhago-source-description { color:var(--color-text-secondary); font-size:12px; margin-top:2px; }
@@ -2936,7 +2936,8 @@
         ['swiggy', 'SWIGGY Data'], ['zomato', 'ZOMATO Data'], ['qwqer', 'QWQER Data'],
         ['payment_reminder', 'PAYMENT REMINDER Data'], ['test_lead', 'Lead Calling Test'], ['test_payment', 'Payment Reminder Test'],
         ['lead_calling_report', 'Internal Lead Calling Report'], ['payment_calling_report', 'Internal Payment Reminder Report'],
-        ['client_lead_calling_report', 'Client-Lead Calling Report'], ['client_payment_reminder_report', 'Client-Payment Reminder Report']
+        ['client_lead_calling_report', 'Client-Lead Calling Report'], ['client_payment_reminder_report', 'Client-Payment Reminder Report'],
+        ['ncr_lead_data', 'NCR-Lead calling Data Sheet'], ['ncr_lead_client_report', 'NCR- Lead Calling Client Report']
     ];
     const bhagoSourceDetails = {
         swiggy: ['S', 'Delivery partner leads', 'Lead calling'],
@@ -2948,7 +2949,9 @@
         lead_calling_report: ['phone', 'Lead calling results and follow-ups', 'Report'],
         payment_calling_report: ['payment', 'Payment calling results and follow-ups', 'Report'],
         client_lead_calling_report: ['phone', 'Client lead calling results and follow-ups', 'Report'],
-        client_payment_reminder_report: ['payment', 'Client payment reminder results and follow-ups', 'Report']
+        client_payment_reminder_report: ['payment', 'Client payment reminder results and follow-ups', 'Report'],
+        ncr_lead_data: ['phone', 'Lead workbook supplied by the client', 'Data source'],
+        ncr_lead_client_report: ['phone', 'NCR lead calling results for the client', 'Report']
     };
     function bhagoIcon(kind) {
         const paths = {
@@ -2964,10 +2967,13 @@
         return bhagoClientReportSources.includes(key) ? [key, key + '_new'] : [key];
     }
     function renderBhagoSheetField(key, label) {
+        const placeholder = key === 'ncr_lead_data'
+            ? 'https://bhagomobility-my.sharepoint.com/:x:/...'
+            : 'https://docs.google.com/spreadsheets/d/...';
         return `<div class="bhago-source-body">
             <label class="bhago-field-label" for="bhagoUrl_${key}">${label}</label>
             <div class="bhago-link-row">
-                <input type="url" id="bhagoUrl_${key}" placeholder="https://docs.google.com/spreadsheets/d/..." maxlength="2048" disabled oninput="document.getElementById('bhagoStatus_${key}').textContent='Unsaved changes'">
+                <input type="url" id="bhagoUrl_${key}" placeholder="${placeholder}" maxlength="2048" disabled oninput="document.getElementById('bhagoStatus_${key}').textContent='Unsaved changes'">
                 <button type="button" id="bhagoSave_${key}" class="btn bhago-save" disabled onclick="saveBhagoSheet('${key}')">Save</button>
             </div>
             <div class="bhago-link-meta"><p class="bhago-sheet-status" role="status" id="bhagoStatus_${key}">Loading saved link…</p><a id="bhagoOpen_${key}" target="_blank" rel="noopener noreferrer" hidden>Open sheet &#8599;</a></div>
@@ -2997,11 +3003,11 @@
             <div class="bhago-section-label"><strong>Data sources</strong><span>RUN creates your campaign and starts calling</span></div>
             ${bhagoSources.map(([key, label]) => `${key === 'lead_calling_report' ? '<div class="bhago-section-label"><strong>Reports</strong><span>Add your calling report sheets</span></div>' : ''}<section class="bhago-source-card" id="bhagoPanel_${key}" aria-labelledby="bhagoHeading_${key}">
                 <div class="bhago-source-header">
-                    <div class="bhago-source-title"><span class="bhago-source-icon ${key}">${key.startsWith('test_') || key.endsWith('_report') || key === 'payment_reminder' ? bhagoIcon(bhagoSourceDetails[key][0]) : bhagoSourceDetails[key][0]}</span><div><h3 id="bhagoHeading_${key}">${label}</h3><p class="bhago-source-description">${bhagoSourceDetails[key][1]}</p></div></div>
+                    <div class="bhago-source-title"><span class="bhago-source-icon ${key}">${key.startsWith('test_') || key.endsWith('_report') || key === 'ncr_lead_data' || key === 'payment_reminder' ? bhagoIcon(bhagoSourceDetails[key][0]) : bhagoSourceDetails[key][0]}</span><div><h3 id="bhagoHeading_${key}">${label}</h3><p class="bhago-source-description">${bhagoSourceDetails[key][1]}</p></div></div>
                     <span class="bhago-mode">${bhagoSourceDetails[key][2]}</span>
                 </div>
-                ${bhagoSheetFields(key).map((field, index) => renderBhagoSheetField(field, bhagoClientReportSources.includes(key) ? 'Google Sheet link - ' + (index === 0 ? 'Old' : 'New') : 'Google Sheet link')).join('')}
-                ${key.endsWith('_report') ? '' : `<div class="bhago-source-footer">
+                ${bhagoSheetFields(key).map((field, index) => renderBhagoSheetField(field, bhagoClientReportSources.includes(key) ? 'Google Sheet link - ' + (index === 0 ? 'Old' : 'New') : key === 'ncr_lead_data' ? 'SharePoint Excel or Google Sheet link' : 'Google Sheet link')).join('')}
+                ${key.endsWith('_report') || key === 'ncr_lead_data' ? '' : `<div class="bhago-source-footer">
                     ${['swiggy','zomato','qwqer'].includes(key) ? `<div class="bhago-range"><label>Lead dates from<input type="date" id="bhagoFrom_${key}" value="${bhagoPreviousDay()}" oninput="this.dataset.userEdited='true'"></label><label>to<input type="date" id="bhagoTo_${key}" value="${bhagoPreviousDay()}" oninput="this.dataset.userEdited='true'"></label></div>` : `<span class="bhago-footer-note">${key.startsWith('test_') ? 'Read the latest data from this test sheet' : 'Name, mobile number, vehicle &amp; outstanding amount'}</span>`}
                     <button type="button" class="btn bhago-run" id="bhagoRun_${key}" aria-label="RUN" onclick="startBhagoRun('${key}','${key === 'payment_reminder' || key === 'test_payment' ? 'payment' : 'lead'}')">${bhagoIcon('play')}RUN</button>
                 </div>`}
@@ -3102,7 +3108,11 @@
         if (!url) return;
         try {
             const parsed = new URL(url);
-            if (parsed.protocol !== 'https:' || parsed.host !== 'docs.google.com' || parsed.username || parsed.password || !/^\/spreadsheets\/d\/[A-Za-z0-9_-]+(?:\/.*)?$/.test(parsed.pathname)) return;
+            if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return;
+            const googleSheet = parsed.host === 'docs.google.com' && /^\/spreadsheets\/d\/[A-Za-z0-9_-]+(?:\/.*)?$/.test(parsed.pathname);
+            const ncrWorkbook = source === 'ncr_lead_data' && parsed.host === 'bhagomobility-my.sharepoint.com'
+                && parsed.pathname.startsWith('/:x:/') && parsed.pathname.length > '/:x:/'.length;
+            if (!googleSheet && !ncrWorkbook) return;
             link.href = url;
             link.hidden = false;
         } catch (_) {}
