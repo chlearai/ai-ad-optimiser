@@ -2,8 +2,9 @@
 from datetime import date, datetime, timedelta, timezone
 from collections import Counter
 import json
+from threading import Lock
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from backend.db.database import get_db
@@ -13,6 +14,7 @@ from backend.routes.auth import get_current_user_required
 router = APIRouter(prefix='/api/mantri-webcity', tags=['Mantri Webcity MIS'])
 IST = timezone(timedelta(hours=5, minutes=30))
 START = date(2026, 11, 17)
+sheet_refresh_lock = Lock()
 # Verified from all Mantri CRM People and distinct Exotel Call SIDs on 22 Nov.
 BASELINE = [
     {'date': '2026-11-17', 'inbound': 4, 'outbound': 1, 'leads': 0},
@@ -25,35 +27,54 @@ BASELINE_CHECKED = '2026-11-22T14:37:31+00:00'
 
 
 @router.get('/{account_id}/performance')
+@router.post('/{account_id}/performance/refresh')
 def advertising_performance(account_id: int, daily_start: date | None = None,
                             daily_end: date | None = None, cumulative_start: date | None = None,
-                            cumulative_end: date | None = None, db: Session = Depends(get_db),
+                            cumulative_end: date | None = None, request: Request = None,
+                            db: Session = Depends(get_db),
                             user=Depends(get_current_user_required)):
     from backend.services.mantri_performance import (
         INCEPTION, build_section, reporting_ranges, fetch_meta_insights,
     )
-    access(account_id, db, user)
+    refresh = request is not None and request.method == 'POST'
+    access(account_id, db, user, edit=refresh)
+    today = datetime.now(IST).date()
     try:
-        daily, cumulative = reporting_ranges(daily_start, daily_end, cumulative_start, cumulative_end)
+        daily, cumulative = reporting_ranges(daily_start, daily_end, cumulative_start, cumulative_end, today=today)
     except ValueError as error:
         raise HTTPException(400, str(error))
     account = db.query(Account).filter_by(id=account_id).first()
     insights, source, message = None, None, ''
+    sheet_sync = None
+    if refresh and not sheet_refresh_lock.acquire(blocking=False):
+        raise HTTPException(409, 'A Mantri Sheet refresh is already running. Try again shortly.')
     try:
-        insights, source = fetch_meta_insights(account, min(daily[0], cumulative[0]), max(daily[1], cumulative[1]))
-        daily_section = build_section(insights, *daily)
-        cumulative_section = build_section(insights, *cumulative)
-    except ValueError as error:
-        message = str(error)
-    except Exception:
-        # Provider errors can contain access tokens; do not include them in the response.
-        message = 'Meta reporting is unavailable. Check the Webcity Meta connection and retry.'
+        start, end = (INCEPTION, today) if refresh else (min(daily[0], cumulative[0]), max(daily[1], cumulative[1]))
+        try:
+            insights, source = fetch_meta_insights(account, start, end)
+            daily_section = build_section(insights, *daily)
+            cumulative_section = build_section(insights, *cumulative)
+        except ValueError as error:
+            message = str(error)
+        except Exception:
+            message = 'Meta reporting is unavailable. Check the Webcity Meta connection and retry.'
+        if refresh and not message:
+            try:
+                from backend.services.mantri_sheets import sync_meta_sheet
+                sync_meta_sheet(insights, today, account)
+                sheet_sync = {'ok': True, 'message': 'MIS and Day Wise synced to Google Sheets.'}
+            except Exception:
+                sheet_sync = {'ok': False, 'message': 'Google Sheet sync failed. Check the Mantri Sheets connection and editor access.'}
+    finally:
+        if refresh:
+            sheet_refresh_lock.release()
     if message:
         daily_section = build_section(None, *daily)
         cumulative_section = build_section(None, *cumulative)
     return {'daily': daily_section, 'cumulative': cumulative_section,
             'status': 'unavailable' if message else 'live', 'message': message,
             'source': source, 'inception': INCEPTION.isoformat(), 'timezone': 'Asia/Kolkata',
+            'sheet_sync': sheet_sync, 'can_sync_sheet': user.role in ('admin', 'superadmin'),
             'generated_at': datetime.now(timezone.utc).isoformat(),
             'lead_basis': 'Meta-reported leads', 'spend_basis': 'Meta base spend, excluding GST',
             'google_status': 'Not included; Meta-only report'}

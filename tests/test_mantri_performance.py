@@ -57,6 +57,34 @@ class PerformanceTests(unittest.TestCase):
 class PerformanceRouteTests(unittest.TestCase):
     setUp = CountsTests.setUp
 
+    def test_explicit_refresh_syncs_full_meta_range_once(self):
+        from backend.services.mantri_performance import INCEPTION
+
+        root = '/api/mantri-webcity/1/performance'
+        insights = [{'date_start': '2026-12-04', 'spend': '100',
+                     'actions': [{'action_type': 'lead', 'value': '2'}]}]
+        with patch('backend.services.mantri_performance.fetch_meta_insights',
+                   return_value=(insights, {'id': 'act_webcity'})) as fetch, patch(
+                   'backend.services.mantri_sheets.sync_meta_sheet') as sync:
+            self.assertEqual(self.client.get(root).status_code, 200)
+            sync.assert_not_called()
+            response = self.client.post(root + '/refresh')
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.json()['sheet_sync']['ok'])
+            self.assertEqual(fetch.call_args.args[1], INCEPTION)
+            sync.assert_called_once()
+            self.assertEqual(sync.call_args.args[:2], (insights, fetch.call_args.args[2]))
+
+    def test_mis_references_the_same_day_wise_totals(self):
+        from backend.services.mantri_sheets import build_updates
+
+        updates = build_updates([{'date_start': '2026-12-04', 'spend': '100.25'}], date(2026, 12, 8), 8)
+        daily = updates[0]['updateCells']['rows']
+        mis = updates[-1]['updateCells']['rows']
+        self.assertEqual(daily[0]['values'][3]['userEnteredValue']['numberValue'], 100.25)
+        self.assertEqual(daily[-1]['values'][3]['userEnteredValue']['formulaValue'], '=SUM(E4:E8)')
+        self.assertEqual(mis[0]['values'][4]['userEnteredValue']['formulaValue'], "='Day Wise'!E9")
+
     def test_scope_failure_and_date_validation(self):
         root='/api/mantri-webcity/1/performance'
         with patch('backend.services.mantri_performance.fetch_meta_insights', return_value=(

@@ -3176,14 +3176,18 @@
         };
     }
 
-    async function renderMantriWebcityPerformance(accountId) {
+    async function renderMantriWebcityPerformance(accountId, refresh = false) {
         const host = $('webcityAdvertising');
         if (!host || selectedAccountId !== accountId) return;
+        const button = $('webcityAdsRefresh');
+        if (refresh && button?.disabled) return;
+        if (refresh && button) button.disabled = true;
         const request = ++webcityAdsRequest;
         host.setAttribute('aria-busy','true');
         try {
             const params = webcityAdsParams();
-            const data = await api('GET', `/mantri-webcity/${accountId}/performance?${new URLSearchParams(params)}`);
+            const path = `/mantri-webcity/${accountId}/performance${refresh ? '/refresh' : ''}?${new URLSearchParams(params)}`;
+            const data = await api(refresh ? 'POST' : 'GET', path);
             if (selectedAccountId !== accountId || request !== webcityAdsRequest || host !== $('webcityAdvertising')) return;
             const money = value => value == null ? '—' : new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(value);
             const count = value => value == null ? '—' : Number(value).toLocaleString('en-IN');
@@ -3220,9 +3224,10 @@
                 @media(max-width:1100px){#webcityAdvertising .webcity-panels{grid-template-columns:1fr}}
             </style>
             <div class="webcity-controls"><h2>Mantri Webcity Project Performance Report</h2>
-                <button type="button" class="btn btn-secondary" onclick="renderMantriWebcityPerformance(${accountId})">Refresh advertising report</button>
+                <button id="webcityAdsRefresh" type="button" class="btn btn-secondary" onclick="renderMantriWebcityPerformance(${accountId}, ${data.can_sync_sheet === true})">Refresh advertising report</button>
             </div>
             <p class="webcity-note">Meta-reported leads · Meta base spend, excluding GST · India time · Google Spend is not included.</p>
+            ${data.sheet_sync ? `<p role="status" class="${data.sheet_sync.ok ? 'webcity-note' : 'webcity-error'}">${escapeHtml(data.sheet_sync.message)}</p>` : ''}
             ${data.status === 'live' ? `<p class="webcity-note">Meta account ${escapeHtml(data.source?.name || '')} (${escapeHtml(data.source?.id || '')}) · Updated ${escapeHtml(new Date(data.generated_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}))} IST</p>` : `<p role="status" class="webcity-error">${escapeHtml(data.message || 'Meta reporting is unavailable.')}</p>`}
             <div class="webcity-panels"><section class="webcity-panel" aria-label="Daily performance"><div class="webcity-controls"><h3>Daily Performance</h3>
             ${['yesterday','today','custom'].map(p=>`<label><input type="radio" name="webcityDailyPreset" value="${p}" ${webcityAdsRange.dailyPreset===p ? 'checked' : ''} onchange="setWebcityAdsPreset('daily',this.value,${accountId})">${p[0].toUpperCase()+p.slice(1)}</label>`).join('')}</div>
@@ -3236,7 +3241,10 @@
                 host.innerHTML = '<p role="alert">Advertising report could not load.</p><button class="btn btn-secondary" type="button" onclick="renderMantriWebcityPerformance('+accountId+')">Retry advertising report</button>';
                 host.querySelector('p').textContent = 'Advertising report could not load: '+error.message;
             }
-        } finally { host.removeAttribute('aria-busy'); }
+        } finally {
+            if (button) button.disabled = false;
+            host.removeAttribute('aria-busy');
+        }
     }
 
     function setWebcityAdsPreset(kind, preset, accountId) {
