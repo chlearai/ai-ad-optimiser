@@ -62,7 +62,7 @@ class SheetTests(unittest.TestCase):
         self.client = TestClient(app)
 
     def test_links_persist_and_save_independently(self):
-        sources = ['swiggy', 'zomato', 'qwqer', 'payment_reminder', 'dialed', 'test', 'test_lead', 'test_payment', 'lead_calling_report', 'payment_calling_report', 'client_lead_calling_report', 'client_payment_reminder_report', 'client_lead_calling_report_new', 'client_payment_reminder_report_new', 'ncr_lead_data', 'ncr_lead_client_report']
+        sources = ['swiggy', 'zomato', 'qwqer', 'payment_reminder', 'dialed', 'test', 'test_lead', 'test_payment', 'lead_calling_report', 'payment_calling_report', 'client_lead_calling_report', 'client_payment_reminder_report', 'client_lead_calling_report_new', 'client_payment_reminder_report_new', 'ncr_lead_data', 'ncr_lead_client_report', 'support_transfer_report']
         self.assertEqual(self.client.get('/api/bhago/1/sheets').json()['sheets'], dict.fromkeys(sources, ''))
         for source in sources:
             url = 'https://docs.google.com/spreadsheets/d/' + source + '/edit#gid=0'
@@ -77,7 +77,7 @@ class SheetTests(unittest.TestCase):
             self.assertEqual(db.query(AppSetting).count(), len(sources))
 
     def test_report_links_are_independent_and_cannot_queue_calls(self):
-        for source in ('lead_calling_report', 'payment_calling_report', 'client_lead_calling_report', 'client_payment_reminder_report', 'client_lead_calling_report_new', 'client_payment_reminder_report_new'):
+        for source in ('lead_calling_report', 'payment_calling_report', 'client_lead_calling_report', 'client_payment_reminder_report', 'client_lead_calling_report_new', 'client_payment_reminder_report_new', 'support_transfer_report'):
             url = 'https://docs.google.com/spreadsheets/d/' + source + '/edit#gid=123'
             self.assertEqual(self.client.put('/api/bhago/1/sheets/' + source, json={'url': url}).status_code, 200)
             self.assertEqual(self.client.get('/api/bhago/1/sheets').json()['sheets'][source], url)

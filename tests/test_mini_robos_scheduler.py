@@ -45,7 +45,7 @@ class SchedulerTests(unittest.TestCase):
     def test_seed_is_idempotent_and_uses_actual_triggers(self):
         with self.sessions() as db:
             mini_robos.seed_agents(db, self.scheduler)
-            self.assertEqual(db.query(RoboAgent).count(), 22)
+            self.assertEqual(db.query(RoboAgent).count(), 23)
             self.assertEqual(db.query(RoboAgentVersion).count(), 22)
             self.assertEqual(db.query(RoboAgent).filter_by(slug="tlg-lead-routing").one().schedule,
                              {"kind": "interval", "minutes": 12})
@@ -53,6 +53,17 @@ class SchedulerTests(unittest.TestCase):
             branches = db.query(RoboAgent).filter_by(runs_on="apps_script").all()
             self.assertEqual(len(branches), 4)
             self.assertTrue(all(row.schedule is None and row.account_id is not None for row in branches))
+
+    def test_support_transfer_starts_without_prompt_or_job(self):
+        with self.sessions() as db:
+            mini_robos.seed_agents(db, self.scheduler)
+            agent = db.query(RoboAgent).filter_by(slug="bhago-support-transfer").one()
+            account = db.query(models.Account).filter_by(name="Bhago Mobility").one()
+            self.assertEqual((agent.name, agent.account_id), ("Support Transfer Agent", account.id))
+            self.assertEqual((agent.type, agent.runs_on), ("data_sync", "external_worker"))
+            self.assertIsNone(agent.job_ref)
+            self.assertIsNone(agent.schedule)
+            self.assertEqual(db.query(RoboAgentVersion).filter_by(agent_id=agent.id).count(), 0)
 
     def test_webcity_whatsapp_mis_is_seeded_under_mantri_developers(self):
         with self.sessions() as db:
@@ -109,6 +120,7 @@ class SchedulerTests(unittest.TestCase):
 
     def test_bhago_seeds_add_reporting_and_rename_existing_defaults(self):
         expected = {
+            "bhago-support-transfer": ("Support Transfer Agent", "data_sync", "external_worker"),
             "bhago-calling": ("Bhago · Payments · Calls", "calling", "samvaad"),
             "bhago-lead-calls": ("Bhago · Leads · Calls", "calling", "samvaad"),
             "bhago-i-ride-calls": ("Bhago · I-Ride · Calls", "calling", "samvaad"),
@@ -140,9 +152,10 @@ class SchedulerTests(unittest.TestCase):
                     self.assertEqual(agent.id, old_ids[agent.slug])
                 self.assertIsNone(agent.schedule)
                 self.assertIsNone(agent.job_ref)
-                version = db.query(RoboAgentVersion).filter_by(agent_id=agent.id).one()
-                self.assertEqual((version.version, version.status), (1, "published"))
-                self.assertTrue(version.rules)
+                if agent.slug != "bhago-support-transfer":
+                    version = db.query(RoboAgentVersion).filter_by(agent_id=agent.id).one()
+                    self.assertEqual((version.version, version.status), (1, "published"))
+                    self.assertTrue(version.rules)
             agent = db.get(RoboAgent, old_ids["bhago-i-ride-calls"])
             agent.name = "Custom I-Ride name"
             db.commit()

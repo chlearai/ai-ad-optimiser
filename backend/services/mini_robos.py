@@ -80,6 +80,7 @@ SEEDS = (
      "Update the Bhago lead results sheet with Samvaad call outcomes."),
     ("bhago-payment-sheet", "Bhago · Payments · Sheet Update", "data_sync", "external_worker", "Bhago Mobility", None,
      "Update the Bhago payment-reminder results sheet with Samvaad call outcomes."),
+    ("bhago-support-transfer", "Support Transfer Agent", "data_sync", "external_worker", "Bhago Mobility", None, ""),
     ("bhago-mis-whatsapp", "Bhago · MIS · WhatsApp Publish", "whatsapp_report", "whatsapp_cloud", "Bhago Mobility", None,
      "Publish one combined MIS report to the designated Bhago WhatsApp group after the three results sheets refresh."),
     ("eduinfra-specifiers", "EduInfra Nisha — Specifiers", "calling", "samvaad", "EduInfra", None,
@@ -155,7 +156,7 @@ def seed_agents(db, scheduler):
             if len(matches) == 1:
                 account = matches[0].id
         schedule = trigger_schedule(jobs[ref].trigger) if ref in jobs else None
-        if slug in REPORT_PROMPTS and account is None:
+        if account is None and (slug in REPORT_PROMPTS or slug == "bhago-support-transfer"):
             continue
         if not agent:
             source_url = None
@@ -175,9 +176,10 @@ def seed_agents(db, scheduler):
                               expects_output=slug in {"saburi-ply-mis", dsu_report_robo.SLUG})
             db.add(agent)
             db.flush()
-            prompt = REPORT_PROMPTS.get(slug, "")
-            db.add(RoboAgentVersion(agent_id=agent.id, version=1, prompt=prompt, rules=rules,
-                                    status="published", author="system", published_at=utcnow()))
+            if slug != "bhago-support-transfer":
+                prompt = REPORT_PROMPTS.get(slug, "")
+                db.add(RoboAgentVersion(agent_id=agent.id, version=1, prompt=prompt, rules=rules,
+                                        status="published", author="system", published_at=utcnow()))
         else:
             if agent.name == PREVIOUS_SEED_NAMES.get(slug):
                 agent.name = name
