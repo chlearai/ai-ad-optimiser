@@ -328,6 +328,17 @@ def sync_client(client_id, now=None):
     return outcome
 
 
+def sync_mantri_lead_ageing():
+    """Refresh Mantri Webcity at the start of its reporting day."""
+    with SessionLocal() as db:
+        client_id = ensure_mantri(db)
+        client = db.get(SakhaClient, client_id) if client_id is not None else None
+        if client is None or config_for(client.slug, client.base_url).mode != "live":
+            logger.info("Mantri lead ageing refresh skipped: live Sakhaa reporting is not connected")
+            return
+    sync_client(client_id)
+
+
 def sync_all():
     with SessionLocal() as db:
         ensure_mantri(db)
