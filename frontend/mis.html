@@ -3269,10 +3269,10 @@
                 #webcityLeadAgeing table {width:100%;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums}
                 #webcityLeadAgeing th,#webcityLeadAgeing td {border:1px solid var(--color-border);padding:9px 12px;text-align:right}
                 #webcityLeadAgeing th[scope=row],#webcityLeadAgeing th:nth-child(2) {text-align:left}
-                #webcityLeadAgeing thead th {background:#740f30;color:#fff}
+                #webcityLeadAgeing thead th {font-weight:700}
                 #webcityLeadAgeing tbody th {font-weight:500}
-                #webcityLeadAgeing tfoot {background:#faedf1;color:#591025;font-weight:700}
-                html.dark-mode #webcityLeadAgeing tfoot {background:#442633;color:#ffe1eb}
+                #webcityLeadAgeing tfoot {font-weight:700}
+                #webcityLeadAgeing .ageing-summary {margin-top:18px}
                 #webcityLeadAgeing p {margin:8px 0;color:var(--color-text-secondary);font-size:13px}
             </style>
             <div class="ageing-header">
@@ -3280,7 +3280,7 @@
                 <button type="button" class="btn btn-secondary" onclick="renderMantriWebcityLeadAgeing(${accountId})"
                         aria-label="Refresh CRM lead ageing">Refresh</button>
             </div>
-            <p>All CRM People across sources and projects. Test leads excluded.</p>
+            <p>All CRM People across sources and projects. Test leads excluded. Daily refresh at 6:00 a.m. IST.</p>
             <p class="ageing-status" role="status">Loading CRM lead ageing…</p>
             <div class="ageing-results"></div>
         </section>`;
@@ -3306,6 +3306,23 @@
             status.textContent = `${report.status === 'stale' ? 'Sync delayed. ' : ''}Last synced ${asOf} IST`;
             const count = value => Number(value).toLocaleString('en-IN');
             const cells = values => values.map(value => `<td>${count(value)}</td>`).join('');
+            const stages = new Map(report.rows.map(row => [row.stage, row]));
+            const stageTotal = stage => stages.get(stage)?.total ?? 0;
+            const numAged = (stage, fromBucket) => (stages.get(stage)?.counts ?? [])
+                .slice(fromBucket).reduce((total, value) => total + value, 0);
+            const summary = `<section class="ageing-summary" aria-label="Lead ageing summary">
+                <h3>Lead Ageing Summary</h3>
+                <p><strong>${count(report.totals.total)} CRM People</strong> across all sources and projects.
+                    ${count(stageTotal('Won'))} won and ${count(stageTotal('Lost'))} lost.</p>
+                <ul>
+                    <li><strong>${count(numAged('New Enquiry', 2))} of ${count(stageTotal('New Enquiry'))} New Enquiries</strong>
+                        are 6+ days old. Check that the first contact attempt is logged.</li>
+                    <li><strong>${count(numAged('Lead Qualified', 3))} of ${count(stageTotal('Lead Qualified'))} Lead Qualified deals</strong>
+                        have spent 11+ days in stage. Confirm what is holding up the visit booking.</li>
+                    <li><strong>${count(numAged('Site Visit Completed', 2))} of ${count(stageTotal('Site Visit Completed'))} completed site visits</strong>
+                        have spent 6+ days in stage. Record buyer feedback and the next action.</li>
+                </ul>
+            </section>`;
             results.innerHTML = `<div class="ageing-scroll" tabindex="0" role="region" aria-label="CRM lead ageing table">
                 <table aria-labelledby="webcityLeadAgeingTitle">
                     <thead><tr><th scope="col">Sl No</th><th scope="col">Lead stage</th>
@@ -3316,7 +3333,7 @@
                     <tfoot><tr><th scope="row" colspan="2">Total CRM People</th>
                         ${cells(report.totals.counts)}<td>${count(report.totals.total)}</td></tr></tfoot>
                 </table></div>
-                <p>Ageing uses time in the current deal stage when available. Otherwise it uses days since the Person record was created.</p>`;
+                <p>Ageing uses time in the current deal stage when available. Otherwise it uses days since the Person record was created.</p>${summary}`;
         } catch {
             if (selectedAccountId === accountId && host === $('webcityLeadAgeing')) {
                 status.textContent = 'Could not refresh CRM lead ageing. Try again.';

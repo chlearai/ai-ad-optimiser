@@ -28,6 +28,13 @@ w.fetch=async (url,opts)=>{
     assert.equal(ageingHost.querySelector('thead th:last-child').textContent, 'Total');
     assert.equal(ageingHost.querySelector('tfoot th').textContent, 'Total CRM People');
     assert.equal(ageingHost.querySelector('tfoot td:last-child').textContent, '11');
+    assert.match(ageingHost.querySelector('.ageing-summary').textContent, /11 CRM People/);
+    assert.match(ageingHost.querySelector('.ageing-summary').textContent, /0 of 11 New Enquiries/);
+    ageing = {...ageing, rows:[{stage:'New Enquiry', counts:[6,5,4,0,0], total:15}],
+              totals:{counts:[6,5,4,0,0],total:15}};
+    await w.renderMantriWebcityLeadAgeing(42);
+    assert.match(ageingHost.querySelector('.ageing-summary').textContent, /15 CRM People/);
+    assert.match(ageingHost.querySelector('.ageing-summary').textContent, /4 of 15 New Enquiries/);
     ageing = {...ageing, status:'stale'};
     await w.renderMantriWebcityLeadAgeing(42);
     assert.match(ageingHost.querySelector('[role=status]').textContent, /Sync delayed/);
