@@ -3219,7 +3219,9 @@
                 #webcityAdvertising .webcity-error {color:var(--color-danger-text);font-size:13px}
                 @media(max-width:1100px){#webcityAdvertising .webcity-panels{grid-template-columns:1fr}}
             </style>
-            <h2>Mantri Webcity Project Performance Report</h2>
+            <div class="webcity-controls"><h2>Mantri Webcity Project Performance Report</h2>
+                <button type="button" class="btn btn-secondary" onclick="renderMantriWebcityPerformance(${accountId})">Refresh advertising report</button>
+            </div>
             <p class="webcity-note">Meta-reported leads · Meta base spend, excluding GST · India time · Google Spend is not included.</p>
             ${data.status === 'live' ? `<p class="webcity-note">Meta account ${escapeHtml(data.source?.name || '')} (${escapeHtml(data.source?.id || '')}) · Updated ${escapeHtml(new Date(data.generated_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}))} IST</p>` : `<p role="status" class="webcity-error">${escapeHtml(data.message || 'Meta reporting is unavailable.')}</p>`}
             <div class="webcity-panels"><section class="webcity-panel" aria-label="Daily performance"><div class="webcity-controls"><h3>Daily Performance</h3>
@@ -3228,7 +3230,7 @@
             <section class="webcity-panel" aria-label="Cumulative performance"><div class="webcity-controls"><h3>Cumulative Performance</h3><select aria-label="Cumulative reporting period" onchange="setWebcityAdsPreset('cumulative',this.value,${accountId})"><option value="inception" ${webcityAdsRange.cumulativePreset==='inception'?'selected':''}>From Inception</option><option value="custom" ${webcityAdsRange.cumulativePreset==='custom'?'selected':''}>Custom</option></select></div>
             ${webcityAdsRange.cumulativePreset==='custom' ? custom('cumulative',data.cumulative) : ''}${table(data.cumulative,'Cumulative')}</section></div>
             <p class="webcity-note">From inception starts 4 December 2026. Today is provisional; cumulative totals end yesterday. CPL = Meta Spend ÷ Lead; no leads means CPL is unavailable.</p>
-            <button type="button" class="btn btn-secondary" onclick="renderMantriWebcityPerformance(${accountId})">Refresh advertising report</button><span id="webcityAdsError" class="webcity-error" role="alert"></span>`;
+            <span id="webcityAdsError" class="webcity-error" role="alert"></span>`;
         } catch (error) {
             if (selectedAccountId === accountId && request === webcityAdsRequest && host === $('webcityAdvertising')) {
                 host.innerHTML = '<p role="alert">Advertising report could not load.</p><button class="btn btn-secondary" type="button" onclick="renderMantriWebcityPerformance('+accountId+')">Retry advertising report</button>';
@@ -3280,16 +3282,16 @@
             </style>
             <div class="ageing-header">
                 <h2 id="webcityLeadAgeingTitle">CRM Lead Ageing</h2>
-                <button type="button" class="btn btn-secondary" onclick="renderMantriWebcityLeadAgeing(${accountId})"
+                <button type="button" class="btn btn-secondary" onclick="renderMantriWebcityLeadAgeing(${accountId}, true)"
                         aria-label="Refresh CRM lead ageing">Refresh</button>
             </div>
-            <p>All CRM People across sources and projects. Test leads excluded. Daily refresh at 6:00 a.m. IST.</p>
+            <p>All CRM People across sources and projects. Test leads excluded.</p>
             <p class="ageing-status" role="status">Loading CRM lead ageing…</p>
             <div class="ageing-results"></div>
         </section>`;
     }
 
-    async function renderMantriWebcityLeadAgeing(accountId) {
+    async function renderMantriWebcityLeadAgeing(accountId, sync = false) {
         const host = $('webcityLeadAgeing');
         if (!host || selectedAccountId !== accountId) return;
         const refresh = host.querySelector('button');
@@ -3298,6 +3300,10 @@
         const results = host.querySelector('.ageing-results');
         refresh.disabled = true;
         try {
+            if (sync) {
+                status.textContent = 'Refreshing CRM lead ageing…';
+                await api('POST', `/mantri-webcity/${accountId}/refresh-crm`);
+            }
             const report = await api('GET', `/mantri-webcity/${accountId}/lead-ageing`);
             if (selectedAccountId !== accountId || host !== $('webcityLeadAgeing')) return;
             if (!['live', 'stale'].includes(report.status)) {
@@ -3337,10 +3343,9 @@
                         ${cells(report.totals.counts)}<td>${count(report.totals.total)}</td></tr></tfoot>
                 </table></div>
                 <p>Ageing uses time in the current deal stage when available. Otherwise it uses days since the Person record was created.</p>${summary}`;
-        } catch {
+        } catch (error) {
             if (selectedAccountId === accountId && host === $('webcityLeadAgeing')) {
-                status.textContent = 'Could not refresh CRM lead ageing. Try again.';
-                results.textContent = '';
+                status.textContent = 'Could not refresh CRM lead ageing: ' + error.message;
             }
         } finally {
             refresh.disabled = false;
@@ -3356,7 +3361,7 @@
             mantriSelectedRange = {start:data.start || data.rows[0]?.date, end:data.end || data.through};
             const count = value => value === null || value === undefined ? '—' : Number(value).toLocaleString('en-IN');
             const day = value => value.split('-').reverse().join('-');
-            $('reportContent').innerHTML = `<section id="webcityAdvertising" aria-label="Webcity advertising performance"><p role="status">Loading advertising performance…</p></section>${webcityLeadAgeingSection(accountId)}<h2 style="font-size:20px">Calls and CRM Leads</h2><section id="mantriDailyMis" style="max-width:760px;margin:16px auto">
+            $('reportContent').innerHTML = `<section id="webcityAdvertising" aria-label="Webcity advertising performance"><p role="status">Loading advertising performance…</p></section>${webcityLeadAgeingSection(accountId)}<section id="mantriDailyMis" style="max-width:900px;margin:16px auto">
                 <style>
                     #mantriDailyMis table {width:100%;border-collapse:collapse;table-layout:fixed;background:var(--color-bg-card);font-size:clamp(14px,1.6vw,19px)}
                     #mantriDailyMis th,#mantriDailyMis td {border:1px solid var(--color-text-secondary);padding:10px 6px;text-align:center;color:var(--color-text-primary);height:44px;box-sizing:border-box;line-height:22px}
@@ -3376,6 +3381,11 @@
                     #mantriDailyMis input {min-width:0;width:100%;padding:8px;border:1px solid var(--color-border);border-radius:6px;background:var(--color-bg-input);color:var(--color-text-primary);font:inherit}
                     @media(max-width:600px){body:has(#mantriDailyMis) .sidebar {width:0;overflow:hidden}body:has(#mantriDailyMis) .main {margin-left:0;width:100%;max-width:100%;padding:0 10px}body:has(#mantriDailyMis) .content{padding:8px 0}body:has(#mantriDailyMis) #reportContainer{padding:8px}}
                 </style>
+                <div class="mantri-range" style="align-items:center;justify-content:space-between">
+                    <h2 style="font-size:20px">Calls and CRM Leads</h2>
+                    <button id="mantriRefreshCounts" type="button" class="btn btn-secondary" onclick="refreshMantriWebcityCounts(${accountId})">Refresh</button>
+                </div>
+                <p id="mantriRefreshStatus" role="status"></p>
                 <form class="mantri-range" style="display:flex" onsubmit="applyMantriRange(event,${accountId})" aria-label="Report date range">
                     <label>From<input id="mantriFrom" type="date" min="2026-11-17" max="${data.through}" value="${mantriSelectedRange.start}" required></label>
                     <label>To<input id="mantriTo" type="date" min="2026-11-17" max="${data.through}" value="${mantriSelectedRange.end}" required></label>
@@ -3385,11 +3395,14 @@
                 </form>
                 <span id="mantriRangeError" role="alert"></span>
                 <div class="mantri-scroll" tabindex="0" role="region" aria-label="Daily counts, latest date at bottom. Scroll up for older dates."><table aria-label="Mantri Webcity daily calls and CRM leads">
-                    <thead><tr><th rowspan="2" scope="col" style="width:29%">Date</th><th colspan="2" scope="colgroup">Call</th><th rowspan="2" scope="col" style="width:29%">Leads in CRM</th></tr><tr><th scope="col">Inbound</th><th scope="col">Outbound</th></tr></thead>
-                    <tbody>${data.rows.map(row => `<tr><td>${day(row.date)}</td><td>${count(row.inbound)}</td><td>${count(row.outbound)}</td><td>${count(row.leads)}</td></tr>`).join('')}</tbody>
-                    <tfoot><tr><td>${data.complete ? 'Total' : 'Subtotal*'}</td><td>${count(data.totals.inbound)}</td><td>${count(data.totals.outbound)}</td><td>${count(data.totals.leads)}</td></tr></tfoot>
+                    <thead><tr><th rowspan="2" scope="col">Date</th><th colspan="2" scope="colgroup">Call</th><th rowspan="2" scope="col">Leads in CRM</th><th rowspan="2" scope="col">Meta Spend (₹)</th></tr><tr><th scope="col">Inbound</th><th scope="col">Outbound</th></tr></thead>
+                    <tbody>${data.rows.map(row => `<tr><td>${day(row.date)}</td><td>${count(row.inbound)}</td><td>${count(row.outbound)}</td><td>${count(row.crm_leads ?? row.leads)}</td><td>${count(row.meta_spend)}</td></tr>`).join('')}</tbody>
+                    <tfoot><tr><td>Available totals</td><td>${count(data.totals.inbound)}</td><td>${count(data.totals.outbound)}</td><td>${count(data.totals.crm_leads ?? data.totals.leads)}</td><td>${count(data.totals.meta_spend)}</td></tr></tfoot>
                 </table></div>
-                <p id="mantriCoverage" role="status">${data.complete ? `Updated through ${day(data.end || data.through)}` : `Incomplete: ${data.pending_days} day(s) pending · *Subtotal includes verified dates only · Verified through ${data.verified_through ? day(data.verified_through) : '—'} · Awaiting daily update`} · IST · Latest 3 days visible; scroll up for older dates</p>
+                <p id="mantriCoverage" role="status">${data.complete ? `Calls verified through ${day(data.end || data.through)}` : `Call verification pending for ${data.pending_days} day(s) · *Call subtotal uses verified dates · Verified through ${data.verified_through ? day(data.verified_through) : '—'}`} · IST · Latest 3 days visible; scroll up for older dates</p>
+                <p>Call totals use verified Exotel counts. Meta spend excludes GST and is available from 4 December 2026.
+                    ${data.crm_synced_at ? 'CRM synced ' + escapeHtml(new Date(data.crm_synced_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})) + ' IST.' : 'Showing saved CRM lead counts.'}
+                    ${data.spend_checked_at ? 'Meta spend checked ' + escapeHtml(new Date(data.spend_checked_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})) + ' IST.' : escapeHtml(data.spend_error || '')}</p>
                 ${data.can_update ? `<details><summary>Update verified counts</summary><form id="mantriCountsForm" onsubmit="saveMantriWebcityCounts(event,${accountId})">
                     <label>Date<input id="mantriCountDate" type="date" min="2026-11-17" max="${data.through}" value="${data.through}" required></label>
                     <label>Inbound<input id="mantriInbound" type="number" min="0" step="1" max="10000000" required></label>
@@ -3409,6 +3422,30 @@
                 $('mantriLoadError').textContent = 'Could not load Mantri MIS: ' + error.message;
                 await renderMantriWebcityLeadAgeing(accountId);
             }
+        }
+    }
+
+    async function refreshMantriWebcityCounts(accountId) {
+        const button = $('mantriRefreshCounts');
+        const status = $('mantriRefreshStatus');
+        const account = allAccounts.find(item => item.id === accountId);
+        if (!button || button.disabled || !account || selectedAccountId !== accountId) return;
+        button.disabled = true;
+        status.textContent = 'Refreshing CRM leads and Meta spend…';
+        let warning = '';
+        try {
+            await api('POST', `/mantri-webcity/${accountId}/refresh-crm`);
+        } catch (error) {
+            warning = 'CRM sync did not finish: ' + error.message;
+        }
+        try {
+            if (selectedAccountId !== accountId || button !== $('mantriRefreshCounts')) return;
+            await renderMantriWebcityCounts(account, mantriSelectedRange);
+            if (warning && selectedAccountId === accountId && $('mantriRefreshStatus')) {
+                $('mantriRefreshStatus').textContent = warning;
+            }
+        } finally {
+            button.disabled = false;
         }
     }
 

@@ -1,5 +1,6 @@
 """Verified, counts-only Mantri Webcity MIS. No unrelated CRM integrations."""
 from datetime import date, datetime, timedelta, timezone
+from collections import Counter
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -83,6 +84,27 @@ def lead_ageing(account_id: int, response: Response, db: Session = Depends(get_d
             'as_of': iso(as_of)}
 
 
+@router.post('/{account_id}/refresh-crm')
+def refresh_crm(account_id: int, db: Session = Depends(get_db),
+                user=Depends(get_current_user_required)):
+    from backend.db.sakha_models import SakhaClient
+    from backend.services.sakha.client import config_for
+    from backend.services.sakha.sync import MANTRI_SLUG, sync_client
+
+    access(account_id, db, user)
+    client = db.query(SakhaClient).filter_by(account_id=account_id, slug=MANTRI_SLUG).first()
+    if not client or config_for(client.slug, client.base_url).mode != 'live':
+        raise HTTPException(503, 'Live Sakhaa reporting is not connected.')
+    client_id = client.id
+    db.rollback()
+    outcome = sync_client(client_id)
+    if outcome in ('busy', 'deferred'):
+        raise HTTPException(409, 'Sakhaa sync is busy or deferred. Try again shortly.')
+    if outcome != 'ok':
+        raise HTTPException(503, 'Sakhaa sync failed. Try again shortly.')
+    return {'status': 'synced'}
+
+
 def access(account_id, db, user, edit=False):
     admin = user.role in ('admin', 'superadmin')
     if not admin and (edit or not user.access_insightdesk or not db.query(
@@ -136,7 +158,51 @@ def daily_counts(account_id: int, start: date | None = None, end: date | None = 
     access(account_id, db, user)
     setting = db.query(AppSetting).filter_by(key=f'mantri-webcity:{account_id}:daily-counts').first()
     saved = json.loads(setting.value) if setting and setting.value else {}
-    return {**build_report(saved, start=start, end=end), 'can_update': user.role in ('admin', 'superadmin')}
+    report = build_report(saved, start=start, end=end)
+    return {**report, **daily_source_metrics(account_id, db, report),
+            'can_update': user.role in ('admin', 'superadmin')}
+
+
+def daily_source_metrics(account_id, db, report):
+    from backend.db.sakha_models import SakhaClient
+    from backend.services.mantri_performance import INCEPTION, build_section, fetch_meta_insights
+    from backend.services.sakha.ageing import is_test_person
+    from backend.services.sakha.client import as_utc, config_for
+    from backend.services.sakha.sync import MANTRI_SLUG, read_snapshot
+
+    client = db.query(SakhaClient).filter_by(account_id=account_id, slug=MANTRI_SLUG).first()
+    crm_as_of = None
+    if client and client.last_sync_mode == 'live' and config_for(client.slug, client.base_url).mode == 'live':
+        crm_as_of = as_utc(client.last_sync_at)
+    leads = Counter()
+    if crm_as_of:
+        people = read_snapshot(db, client.id, 'live', ('persons',))['persons']
+        for person in people:
+            created_at = as_utc(person.get('created_at'))
+            if created_at and not person.get('deleted_at') and not is_test_person(person):
+                leads[created_at.astimezone(IST).date().isoformat()] += 1
+    spend_by_day, spend_checked_at, spend_error = {}, None, None
+    start, end = max(INCEPTION, date.fromisoformat(report['start'])), date.fromisoformat(report['end'])
+    if start <= end:
+        try:
+            account = db.get(Account, account_id)
+            insights, _ = fetch_meta_insights(account, start, end)
+            for row in report['rows']:
+                day = date.fromisoformat(row['date'])
+                if day >= start:
+                    spend_by_day[row['date']] = build_section(insights, day, day)['total']['meta_spend']
+            spend_checked_at = datetime.now(timezone.utc).isoformat()
+        except Exception:
+            spend_by_day = {}
+            spend_error = 'Meta spend is unavailable. Check the Webcity Meta connection and retry.'
+    for row in report['rows']:
+        row['crm_leads'] = leads[row['date']] if crm_as_of and row['date'] < crm_as_of.astimezone(IST).date().isoformat() else row['leads']
+        row['meta_spend'] = spend_by_day.get(row['date'])
+    for key in ('crm_leads', 'meta_spend'):
+        available = [row[key] for row in report['rows'] if row[key] is not None]
+        report['totals'][key] = round(sum(available), 2) if available else None
+    return {'crm_synced_at': crm_as_of.isoformat() if crm_as_of else None,
+            'spend_checked_at': spend_checked_at, 'spend_error': spend_error}
 
 
 @router.get('/{account_id}/daily-counts/export')
@@ -150,31 +216,31 @@ def export_daily_counts(account_id: int, start: date | None = None, end: date | 
     book = Workbook()
     sheet = book.active
     sheet.title = 'Mantri MIS'
-    sheet.append(['Date', 'Call', None, 'Leads in CRM'])
-    sheet.append([None, 'Inbound', 'Outbound', None])
-    for cell_range in ('A1:A2', 'B1:C1', 'D1:D2'):
+    sheet.append(['Date', 'Call', None, 'Leads in CRM', 'Meta Spend (INR)'])
+    sheet.append([None, 'Inbound', 'Outbound', None, None])
+    for cell_range in ('A1:A2', 'B1:C1', 'D1:D2', 'E1:E2'):
         sheet.merge_cells(cell_range)
     for row in report['rows']:
-        sheet.append([date.fromisoformat(row['date']), row['inbound'], row['outbound'], row['leads']])
+        sheet.append([date.fromisoformat(row['date']), row['inbound'], row['outbound'], row['crm_leads'], row['meta_spend']])
         sheet.cell(sheet.max_row, 1).number_format = 'DD-MM-YYYY'
-    sheet.append(['Total' if report['complete'] else 'Verified subtotal', report['totals']['inbound'], report['totals']['outbound'], report['totals']['leads']])
+    sheet.append(['Available totals', *(report['totals'][key] for key in ('inbound', 'outbound', 'crm_leads', 'meta_spend'))])
     total_row = sheet.max_row
     edge = Side(style='thin', color='999999')
     border = Border(left=edge, right=edge, top=edge, bottom=edge)
-    for row in sheet.iter_rows(min_row=1, max_row=total_row, max_col=4):
+    for row in sheet.iter_rows(min_row=1, max_row=total_row, max_col=5):
         for cell in row:
             cell.alignment = Alignment(horizontal='center', vertical='center')
             cell.border = border
             cell.font = Font(name='Arial', size=12, bold=cell.row <= 2 or cell.row == total_row)
         sheet.row_dimensions[row[0].row].height = 25
-    for col in ('A','B','C','D'):
+    for col in ('A','B','C','D','E'):
         sheet.column_dimensions[col].width = 20
     sheet.freeze_panes = 'B3'
-    sheet.append(['IST · All Exotel call transactions · CRM People created'])
-    sheet.merge_cells(start_row=sheet.max_row, start_column=1, end_row=sheet.max_row, end_column=4)
+    sheet.append(['IST · Verified Exotel calls · CRM People created · Meta spend excluding GST'])
+    sheet.merge_cells(start_row=sheet.max_row, start_column=1, end_row=sheet.max_row, end_column=5)
     if not report['complete']:
-        sheet.append([f"Incomplete: {report['pending_days']} day(s) pending. Subtotal includes verified dates only."])
-        sheet.merge_cells(start_row=sheet.max_row, start_column=1, end_row=sheet.max_row, end_column=4)
+        sheet.append([f"Verified counts pending for {report['pending_days']} day(s). Totals include available values."])
+        sheet.merge_cells(start_row=sheet.max_row, start_column=1, end_row=sheet.max_row, end_column=5)
     output = BytesIO()
     book.save(output)
     output.seek(0)

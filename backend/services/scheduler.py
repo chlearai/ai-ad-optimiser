@@ -60,12 +60,8 @@ def start_scheduler():
     _scheduler.add_job(sync_all, "interval", minutes=1, id="tlg_lead_routing", replace_existing=True, max_instances=1, coalesce=True)
     from backend.services.adguard_support_ops import run_support_operations
     _scheduler.add_job(run_support_operations, "interval", minutes=1, id="adguard_support_operations", replace_existing=True, max_instances=1, coalesce=True)
-    from backend.services.sakha.metrics import IST as SAKHA_IST
-    from backend.services.sakha.sync import sync_all as sync_sakha, sync_mantri_lead_ageing
+    from backend.services.sakha.sync import sync_all as sync_sakha
 
-    _scheduler.add_job(sync_mantri_lead_ageing, "cron", hour=6, minute=0, timezone=SAKHA_IST,
-                       id="mantri_webcity_lead_ageing", replace_existing=True, max_instances=1,
-                       coalesce=True, misfire_grace_time=900)
     _scheduler.add_job(sync_sakha, "interval", minutes=15, id="sakha_reporting_sync", replace_existing=True,
                        max_instances=1, coalesce=True, next_run_time=datetime.now(timezone.utc) + timedelta(seconds=1))
     from backend.services import mini_robos

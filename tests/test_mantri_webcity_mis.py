@@ -41,6 +41,12 @@ class CountsTests(unittest.TestCase):
         tree = ast.parse(Path('backend/routes/mantri_webcity_mis.py').read_text())
         tree.body = [n for n in tree.body if not (isinstance(n, ast.ImportFrom) and (n.module or '').startswith('backend.'))]
         exec(compile(tree, 'mantri_routes', 'exec'), ns)
+        def saved_metrics(account_id, db, report):
+            for row in report['rows']:
+                row.update(crm_leads=row['leads'], meta_spend=None)
+            report['totals'].update(crm_leads=report['totals']['leads'], meta_spend=None)
+            return {'crm_synced_at': None, 'spend_checked_at': None, 'spend_error': None}
+        ns['daily_source_metrics'] = saved_metrics
         self.ns = ns
         app = FastAPI(); app.include_router(ns['router']); self.client = TestClient(app)
 
@@ -88,13 +94,13 @@ class CountsTests(unittest.TestCase):
         query = '?start=2026-11-19&end=2026-11-21'
         report = self.client.get(root+query).json()
         self.assertEqual(len(report['rows']),3)
-        self.assertEqual(report['totals'],{'inbound':3,'outbound':24,'leads':29})
+        self.assertEqual(report['totals'],{'inbound':3,'outbound':24,'leads':29,'crm_leads':29,'meta_spend':None})
         export = self.client.get(root+'/export'+query)
         self.assertEqual(export.status_code,200)
         sheet = load_workbook(BytesIO(export.content)).active
         self.assertEqual(sheet['A3'].value.date().isoformat(),'2026-11-19')
         self.assertEqual(sheet['A5'].value.date().isoformat(),'2026-11-21')
-        self.assertEqual([sheet.cell(6,col).value for col in range(1,5)],['Total',3,24,29])
+        self.assertEqual([sheet.cell(6,col).value for col in range(1,6)],['Available totals',3,24,29,None])
         self.assertEqual(sheet['A3'].number_format,'DD-MM-YYYY')
         for query in ('?start=2026-11-19','?start=2026-11-21&end=2026-11-19','?start=2026-11-01&end=2026-11-21'):
             self.assertEqual(self.client.get(root+query).status_code,400)
