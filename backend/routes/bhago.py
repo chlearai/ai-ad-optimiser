@@ -1,5 +1,6 @@
 """Bhago-only sheet links and explicit, locally executed campaign requests."""
 import json
+import os
 from datetime import date, datetime, timezone, timedelta
 from uuid import uuid4
 from typing import Literal
@@ -13,7 +14,7 @@ from backend.db.models import Account, AppSetting, UserAccountAssignment
 from backend.routes.auth import get_current_user_required
 
 router = APIRouter(prefix="/api/bhago", tags=["Bhago Mobility"])
-SOURCES = ("swiggy", "zomato", "qwqer", "payment_reminder", "dialed", "test", "test_lead", "test_payment", "lead_calling_report", "payment_calling_report", "client_lead_calling_report", "client_payment_reminder_report", "client_lead_calling_report_new", "client_payment_reminder_report_new", "ncr_lead_data", "ncr_lead_client_report", "support_transfer_report")
+SOURCES = ("swiggy", "zomato", "qwqer", "payment_reminder", "dialed", "test", "test_lead", "test_payment", "lead_calling_report", "payment_calling_report", "client_lead_calling_report", "client_payment_reminder_report", "client_lead_calling_report_new", "client_payment_reminder_report_new", "ncr_lead_data", "ncr_lead_client_report", "support_transfer_report", "i_ride_calling_report")
 TEST_SOURCES = ("test", "test_lead", "test_payment")
 
 
@@ -63,11 +64,18 @@ def get_sheets(account_id: int, db: Session = Depends(get_db), user=Depends(get_
     keys = [setting_key(account_id, source) for source in SOURCES]
     rows = db.query(AppSetting).filter(AppSetting.key.in_(keys)).all()
     saved = {row.key: row.value or "" for row in rows}
-    return {"sheets": {source: saved.get(setting_key(account_id, source), "") for source in SOURCES}}
+    sheets = {source: saved.get(setting_key(account_id, source), "") for source in SOURCES}
+    if setting_key(account_id, "i_ride_calling_report") not in saved:
+        try:
+            sheets["i_ride_calling_report"] = validate_sheet_url(os.getenv("BHAGO_I_RIDE_REPORT_SHEET_URL", ""))
+        except HTTPException:
+            # An invalid optional default must not prevent loading other report links.
+            pass
+    return {"sheets": sheets}
 
 
 @router.put("/{account_id}/sheets/{source}")
-def save_sheet(account_id: int, source: Literal["swiggy", "zomato", "qwqer", "payment_reminder", "dialed", "test", "test_lead", "test_payment", "lead_calling_report", "payment_calling_report", "client_lead_calling_report", "client_payment_reminder_report", "client_lead_calling_report_new", "client_payment_reminder_report_new", "ncr_lead_data", "ncr_lead_client_report", "support_transfer_report"],
+def save_sheet(account_id: int, source: Literal["swiggy", "zomato", "qwqer", "payment_reminder", "dialed", "test", "test_lead", "test_payment", "lead_calling_report", "payment_calling_report", "client_lead_calling_report", "client_payment_reminder_report", "client_lead_calling_report_new", "client_payment_reminder_report_new", "ncr_lead_data", "ncr_lead_client_report", "support_transfer_report", "i_ride_calling_report"],
                body: SheetLink, db: Session = Depends(get_db), user=Depends(get_current_user_required)):
     access(account_id, db, user)
     url = validate_sheet_url(body.url, source)
