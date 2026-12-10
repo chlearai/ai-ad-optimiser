@@ -3,6 +3,7 @@ import ast
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import json
 from datetime import datetime, timezone
 from fastapi import FastAPI
@@ -62,7 +63,7 @@ class SheetTests(unittest.TestCase):
         self.client = TestClient(app)
 
     def test_links_persist_and_save_independently(self):
-        sources = ['swiggy', 'zomato', 'qwqer', 'payment_reminder', 'dialed', 'test', 'test_lead', 'test_payment', 'lead_calling_report', 'payment_calling_report', 'client_lead_calling_report', 'client_payment_reminder_report', 'client_lead_calling_report_new', 'client_payment_reminder_report_new', 'ncr_lead_data', 'ncr_lead_client_report', 'support_transfer_report']
+        sources = ['swiggy', 'zomato', 'qwqer', 'payment_reminder', 'dialed', 'test', 'test_lead', 'test_payment', 'lead_calling_report', 'payment_calling_report', 'client_lead_calling_report', 'client_payment_reminder_report', 'client_lead_calling_report_new', 'client_payment_reminder_report_new', 'ncr_lead_data', 'ncr_lead_client_report', 'support_transfer_report', 'i_ride_calling_report']
         self.assertEqual(self.client.get('/api/bhago/1/sheets').json()['sheets'], dict.fromkeys(sources, ''))
         for source in sources:
             url = 'https://docs.google.com/spreadsheets/d/' + source + '/edit#gid=0'
@@ -88,6 +89,18 @@ class SheetTests(unittest.TestCase):
         self.assertIn('payment_calling_report', saved['payment_calling_report'])
         with self.Session() as db:
             self.assertIsNone(db.query(AppSetting).filter_by(key='bhago:1:run:current').first())
+
+    def test_i_ride_report_default_can_be_replaced_or_cleared(self):
+        source = 'i_ride_calling_report'
+        base = '/api/bhago/1'
+        default_url = 'https://docs.google.com/spreadsheets/d/sample-workbook/edit?gid=0#gid=0'
+        replacement = 'https://docs.google.com/spreadsheets/d/new-workbook/edit?gid=123#gid=123'
+        with patch.dict('os.environ', {'BHAGO_I_RIDE_REPORT_SHEET_URL': default_url}):
+            self.assertEqual(self.client.get(f'{base}/sheets').json()['sheets'][source], default_url)
+            for url in (replacement, ''):
+                self.assertEqual(self.client.put(f'{base}/sheets/{source}', json={'url': url}).status_code, 200)
+                self.assertEqual(self.client.get(f'{base}/sheets').json()['sheets'][source], url)
+            self.assertEqual(self.client.post(f'{base}/run', json={'source': source, 'calling_type': 'lead'}).status_code, 422)
 
     def test_ncr_links_persist_without_becoming_run_sources(self):
         source = 'ncr_lead_data'
