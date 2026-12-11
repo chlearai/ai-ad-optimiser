@@ -197,10 +197,14 @@ def authenticated_workbook(url):
     return openpyxl.load_workbook(base.with_suffix('.xlsx'), read_only=True, data_only=True)
 
 
+MERCH_CATCHUP_DAY = '2026-12-11'
+MERCH_TAB = 'Merch Store Leads'
+
+
 def source_sheet_names(names, source):
     if source == "swiggy":
         if "SSU Leads" in names:
-            selected = ["SSU Leads"]
+            selected = [title for title in ('SSU Leads', MERCH_TAB) if title in names]
         elif len(names) == 1:
             selected = names
         else:
@@ -363,8 +367,14 @@ def recipients_from_workbook(book, run):
                 continue
             try:
                 if not payment and source not in TEST_SOURCES:
-                    day = lead_date(row[date_i])
-                    if not dt.date.fromisoformat(run["start_date"]) <= day <= dt.date.fromisoformat(run["end_date"]):
+                    full_merch = source == 'swiggy' and name == MERCH_TAB and run.get('_merch_catchup_day') == MERCH_CATCHUP_DAY
+                    try:
+                        day = lead_date(row[date_i])
+                    except ValueError:
+                        if not full_merch:
+                            raise
+                        day = None
+                    if not full_merch and not dt.date.fromisoformat(run["start_date"]) <= day <= dt.date.fromisoformat(run["end_date"]):
                         continue
                 phone = mobile(row[phone_i])
                 person = str(row[name_i] or "").strip()
@@ -382,7 +392,9 @@ def recipients_from_workbook(book, run):
                     row_id_i = next((i for i,h in enumerate(headers) if str(h)=='Bhago Row ID'), None)
                     if row_id_i is not None and row_id_i < len(row) and row[row_id_i]:
                         recipient['source_ref']['row_id'] = str(row[row_id_i])
-                    if date_i is not None and row[date_i] and not payment:
+                    if not payment and source not in TEST_SOURCES and day is not None:
+                        recipient['sourceDate'] = day.isoformat()
+                    elif not payment and source in TEST_SOURCES and date_i is not None and row[date_i]:
                         recipient['sourceDate'] = lead_date(row[date_i]).isoformat()
                     from google_access import READ_ONLY_WORKBOOKS
                     if book._bhago_spreadsheet_id in READ_ONLY_WORKBOOKS:
@@ -411,6 +423,8 @@ def recipients_from_workbook(book, run):
 
 
 def read_source(run):
+    if run.get('_merch_catchup_day') and run['_merch_catchup_day'] != dt.datetime.now(IST).date().isoformat():
+        raise ValueError('The Merch Store Leads catch-up was approved for 11 December IST only.')
     if run['source'] == 'qwqer':
         raise ValueError('QWQER calling is suspended until explicitly reinstated by Shekhar.')
     if run['source']=='payment_reminder':
@@ -544,6 +558,7 @@ def preview(run):
         job = {"runId": run["id"], "source": run["source"], "type": run["calling_type"], "test": run["source"] in TEST_SOURCES,
                "campaignName": name, "recipients": rows, "sourceSnapshot": snapshot}
         job['totalAttempts']=campaign_attempt_budget(run,rows)
+        if run.get('_merch_catchup_day'):job['_merch_catchup_day']=run['_merch_catchup_day']
         if run.get('approved_extra_attempt_date'):job['approved_extra_attempt_date']=run['approved_extra_attempt_date']
         if os.environ.get('BHAGO_RESULTS_ENABLED')=='true':
             from backlog import validate_lead_job

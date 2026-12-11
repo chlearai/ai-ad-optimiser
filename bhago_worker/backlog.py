@@ -6,15 +6,19 @@ from outcomes import bind_rows, load_state, load_states, save_state, signature, 
 from google_access import READ_ONLY_WORKBOOKS, google_session, SheetsWriter
 
 
-def eligible(recipients, today, states, moment=None, lead_callbacks=False, phone_history=None, blocked_phones=None):
+def is_merch_catchup(recipient, day):
+    from insightdesk_bridge import MERCH_CATCHUP_DAY, MERCH_TAB
+    ref = recipient.get('source_ref', {})
+    return day == MERCH_CATCHUP_DAY and ref.get('source') == 'swiggy' and ref.get('title') == MERCH_TAB
+
+
+def eligible(recipients, today, states, moment=None, lead_callbacks=False, phone_history=None, blocked_phones=None, merch_catchup=False):
     yesterday=today-dt.timedelta(days=1)
     result=[]
     for recipient in recipients:
         if recipient['phone'] in (blocked_phones or set()):continue
-        if not recipient.get('sourceDate'):
-            continue
-        date=dt.date.fromisoformat(recipient['sourceDate'])
-        if date>yesterday:
+        full_merch = merch_catchup and is_merch_catchup(recipient, today.isoformat())
+        if not full_merch and (not recipient.get('sourceDate') or dt.date.fromisoformat(recipient['sourceDate']) > yesterday):
             continue
         prior=states.get(recipient['source_ref']['row_id'])
         callback=None
@@ -33,8 +37,8 @@ def eligible(recipients, today, states, moment=None, lead_callbacks=False, phone
         if phone_history is not None:
             from outcomes import merge_calls, lead_has_connected, lead_is_unconnected
             known=merge_calls(phone_history.get(recipient['phone'],[]),(prior or {}).get('calls',[]))
-            if lead_has_connected(known) or len(known)>=2:continue
-            if known and not lead_is_unconnected(known):continue
+            if len(known)>=2:continue
+            if known and not lead_is_unconnected(known) and not (full_merch and lead_has_connected(known)):continue
             if known:row['prior_calls']=known
         if callback:row['_callback_due']=callback['due_at']
         row['_carryover']=bool(prior and prior.get('closed_campaign') and prior.get('state')=='pending')
@@ -43,7 +47,7 @@ def eligible(recipients, today, states, moment=None, lead_callbacks=False, phone
             row['prior_calls']=merge_calls(row.get('prior_calls',[]),prior.get('calls',[]))
             if len(row['prior_calls'])>=2:continue
         result.append(row)
-    return sorted(result,key=lambda r:(not bool(r.get('_callback_due')),r.get('_callback_due',''),r['sourceDate']!=yesterday.isoformat(),not r.get('_carryover',False),r['sourceDate'],r['source_ref']['source'],r['source_ref']['row']))
+    return sorted(result,key=lambda r:(not bool(r.get('_callback_due')),r.get('_callback_due',''),r.get('sourceDate')!=yesterday.isoformat(),not r.get('_carryover',False),r.get('sourceDate',''),r['source_ref']['source'],r['source_ref']['row']))
 
 
 def known_lead_phone_history():
@@ -87,12 +91,14 @@ def validate_lead_job(job, history=None, unresolved=None):
         key=''.join(filter(str.isdigit,p))[-10:]
         normalized[key]=merge_calls(normalized.get(key,[]),cs)
     blocked={''.join(filter(str.isdigit,p))[-10:] for p in unresolved}
+    today = dt.datetime.now(IST).date().isoformat()
     for r in job['recipients']:
         p=''.join(filter(str.isdigit,r['phone']))[-10:]
         cs=merge_calls(normalized.get(p,[]),r.get('prior_calls',[]))
         if p in blocked:raise ValueError('Lead has an unresolved prior submission; no campaign was submitted.')
-        if lead_has_connected(cs):raise ValueError('Previously connected lead excluded by phone history; no campaign was submitted.')
-        if cs and not lead_is_unconnected(cs):raise ValueError('Unconnected outcome is not confirmed; lead held for review, no campaign submitted.')
+        approved_merch = job.get('_merch_catchup_day') == today and is_merch_catchup(r, today) and lead_has_connected(cs)
+        if lead_has_connected(cs) and not approved_merch:raise ValueError('Previously connected lead excluded by phone history; no campaign was submitted.')
+        if cs and not lead_is_unconnected(cs) and not approved_merch:raise ValueError('Unconnected outcome is not confirmed; lead held for review, no campaign submitted.')
         if any(c.get('Status','').casefold() not in TERMINAL for c in cs):raise ValueError('Lead call history is not terminal; no campaign was submitted.')
         if len(cs)!=len(merge_calls(r.get('prior_calls',[]),[])):
             raise ValueError('Lead history changed after selection; no campaign was submitted.')
@@ -101,10 +107,11 @@ def validate_lead_job(job, history=None, unresolved=None):
 
 
 def plan(kind, today, moment=None):
-    from insightdesk_bridge import read_source,get_value
+    from insightdesk_bridge import read_source,get_value,MERCH_CATCHUP_DAY
     sources=['swiggy','zomato'] if kind=='lead' else ['payment_reminder']
     config=json.loads(get_value('bhago:18:schedule') or '{}')
     recipients=[];skipped=[]
+    merch_catchup = kind == 'lead' and today.isoformat() == MERCH_CATCHUP_DAY
     with google_session(write=True) as session:
         writer=SheetsWriter(session)
         for source in sources:
@@ -118,6 +125,7 @@ def plan(kind, today, moment=None):
                  'end_date':(today-dt.timedelta(days=1)).isoformat(),'_allow_empty':True,'_skip_invalid':True}
             if kind=='payment' and config.get('payment_policy',{}).get('mode')=='full_sheet_daily':
                 run['_ignore_payment_dates']=True
+            if merch_catchup and source=='swiggy':run['_merch_catchup_day']=MERCH_CATCHUP_DAY
             rows,_,_=read_source(run)
             # Stable IDs are established before any row enters a calling campaign.
             original_count=len(rows)
@@ -129,13 +137,23 @@ def plan(kind, today, moment=None):
         return payment_daily_rows(recipients),skipped
     stored=load_states([state_key(r['source_ref']['row_id']) for r in recipients])
     states={r['source_ref']['row_id']:stored.get(state_key(r['source_ref']['row_id'])) for r in recipients}
+    blocked = lead_unresolved_phones() if kind=='lead' else set()
+    if merch_catchup:
+        from outcomes import pending_manifests
+        prior_merch = [r for _,job in pending_manifests() if job.get('_merch_catchup_day') == MERCH_CATCHUP_DAY
+                       for r in job['recipients'] if is_merch_catchup(r, MERCH_CATCHUP_DAY)]
+        blocked |= {r['phone'] for r in prior_merch
+                    if (states.get(r['source_ref']['row_id']) or {}).get('state') not in ('not_dialed', 'pending')}
     queue=eligible(recipients,today,states,moment,lead_callbacks=kind=='lead',
                    phone_history=known_lead_phone_history() if kind=='lead' else None,
-                   blocked_phones=lead_unresolved_phones() if kind=='lead' else None)
+                   blocked_phones=blocked,merch_catchup=merch_catchup)
     yesterday=(today-dt.timedelta(days=1)).isoformat()
-    fresh=[r for r in queue if r['sourceDate']==yesterday]
+    fresh=[r for r in queue if r.get('sourceDate')==yesterday]
+    merch=[r for r in queue if merch_catchup and is_merch_catchup(r, MERCH_CATCHUP_DAY)]
     callbacks=[r for r in queue if r.get('_callback_due')]
     if callbacks:queue=callbacks
+    elif merch:
+        queue=fresh+[r for r in merch if r.get('sourceDate')!=yesterday]
     elif fresh:queue=fresh
     batch_size=json.loads(get_value('bhago:18:schedule') or '{}').get('batch_size',30)
     if not isinstance(batch_size,int) or isinstance(batch_size,bool) or batch_size<1:
@@ -197,7 +215,7 @@ def select_batch(queue,batch_size=30):
 
 
 def tick(moment=None):
-    from insightdesk_bridge import IST,calling_enabled,connect,KEY,now,get_value,atomic_json,JOBS
+    from insightdesk_bridge import IST,calling_enabled,connect,KEY,now,get_value,atomic_json,JOBS,MERCH_CATCHUP_DAY
     import os
     if os.environ.get('BHAGO_RUNTIME')!='cloud' or os.environ.get('BHAGO_SCHEDULE_ENABLED')!='true' or not calling_enabled():return
     moment=moment or dt.datetime.now(IST)
@@ -240,11 +258,14 @@ def tick(moment=None):
         rows,skipped=plan(kind,moment.date(),moment)
         if not rows:continue
         run_id=uuid.uuid4().hex
+        dates=[r['sourceDate'] for r in rows if r.get('sourceDate')] or [moment.date().isoformat()]
         run={'id':run_id,'source':'lead_batch' if kind=='lead' else 'payment_reminder','calling_type':kind,
-             'start_date':min(r['sourceDate'] for r in rows),'end_date':max(r['sourceDate'] for r in rows),
+             'start_date':min(dates),'end_date':max(dates),
              'lead_sources':sorted({r['source_ref']['source'] for r in rows}) if kind=='lead' else [],'auto_launch':True,'_skip_invalid':True,
              '_plan_key':'bhago:18:plan:'+run_id,'_skipped_sources':skipped,'state':'queued_preview',
              'requested_by':'daily_backlog','created_at':now(),'message':'Yesterday first, then oldest unprocessed backlog.'}
+        if moment.date().isoformat()==MERCH_CATCHUP_DAY and any(is_merch_catchup(r, MERCH_CATCHUP_DAY) for r in rows):
+            run['_merch_catchup_day']=MERCH_CATCHUP_DAY
         save_state(run['_plan_key'],rows)
         with connect() as db,db.cursor() as cur:
             cur.execute('SELECT value FROM app_settings WHERE key=%s FOR UPDATE',(KEY,));old=cur.fetchone()
