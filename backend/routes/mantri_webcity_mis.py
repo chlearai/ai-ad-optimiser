@@ -47,22 +47,26 @@ def export_automation_coverage(account_id: int, db: Session = Depends(get_db),
     sheet = book.active
     sheet.title = 'Automation Coverage'
     sheet.append([f"Mantri Webcity · Sakhaa snapshot checked {report['checked_on']} (IST)"])
-    sheet.merge_cells('A1:E1')
+    sheet.merge_cells('A1:G1')
     sheet['A1'].font = Font(bold=True)
-    sheet.append(['Automation Name', 'Total Leads', 'Total Entered', 'Not Entered', 'Steps reached and outcomes'])
+    sheet.append(['Automation Name', 'Type', 'No of Cards', 'Total Leads', 'Total Entered',
+                  'Not Entered', 'Steps reached and outcomes'])
     for cell in sheet[2]:
         cell.font = Font(bold=True, color='FFFFFF')
         cell.fill = PatternFill('solid', fgColor='740F30')
     for flow in report['flows']:
-        sheet.append([flow[key] for key in ('name', 'total_leads', 'total_entered', 'not_entered', 'outcomes')])
-        for column in ('A', 'E'):
+        sheet.append([flow[key] for key in ('name', 'type', 'card_count', 'total_leads',
+                                            'total_entered', 'not_entered', 'outcomes')])
+        for column in ('A', 'B', 'G'):
             sheet[f'{column}{sheet.max_row}'].alignment = Alignment(wrap_text=True, vertical='top')
-    for column, width in zip('ABCDE', (58, 16, 16, 16, 85)):
+    for column, width in zip('ABCDEFG', (58, 35, 16, 16, 16, 16, 85)):
         sheet.column_dimensions[column].width = width
     sheet.freeze_panes = 'B3'
-    sheet.auto_filter.ref = f'A2:E{sheet.max_row}'
-    sheet.append(['Blank counts are unavailable. Dispatch totals use reported handoffs.'])
-    sheet.merge_cells(start_row=sheet.max_row, start_column=1, end_row=sheet.max_row, end_column=5)
+    sheet.auto_filter.ref = f'A2:G{sheet.max_row}'
+    sheet.append(['Card counts include every node in the latest saved version, including triggers and exits.'])
+    sheet.merge_cells(start_row=sheet.max_row, start_column=1, end_row=sheet.max_row, end_column=7)
+    sheet.append(['Blank lead counts are unavailable. Dispatch totals use reported handoffs.'])
+    sheet.merge_cells(start_row=sheet.max_row, start_column=1, end_row=sheet.max_row, end_column=7)
 
     output = BytesIO()
     book.save(output)

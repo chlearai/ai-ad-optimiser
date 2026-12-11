@@ -3375,11 +3375,14 @@
                     <button type="button" class="btn btn-secondary" id="webcityAutomationExcel">Download Excel</button>
                 </div>
                 <p>Live automations in the Sakhaa snapshot checked on ${escapeHtml(checked)} (IST).
-                    Blank cells indicate unavailable counts. Dispatch totals use reported handoffs.</p>
+                    Cards include every node in the latest saved version, including triggers and exits.
+                    Blank lead counts are unavailable. Dispatch totals use reported handoffs.</p>
                 <div tabindex="0" role="region" aria-labelledby="webcityAutomationTitle" style="overflow:auto">
                     <table aria-labelledby="webcityAutomationTitle">
                         <thead><tr>
                             <th scope="col">Automation Name</th>
+                            <th scope="col">Type</th>
+                            <th scope="col">No of Cards</th>
                             <th scope="col">Total Leads</th>
                             <th scope="col">Total Entered</th>
                             <th scope="col">Not Entered</th>
@@ -3387,6 +3390,8 @@
                         </tr></thead>
                         <tbody>${report.flows.map(flow => `<tr>
                             <th scope="row">${escapeHtml(flow.name)}</th>
+                            <td>${escapeHtml(flow.type)}</td>
+                            <td>${count(flow.card_count)}</td>
                             <td>${count(flow.total_leads)}</td>
                             <td>${count(flow.total_entered)}</td>
                             <td>${count(flow.not_entered)}</td>
