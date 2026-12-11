@@ -35,6 +35,43 @@ def get_automation_coverage(account_id: int, db: Session = Depends(get_db),
     return automation_coverage()
 
 
+@router.get('/{account_id}/automation-coverage/export')
+def export_automation_coverage(account_id: int, db: Session = Depends(get_db),
+                               user=Depends(get_current_user_required)):
+    from io import BytesIO
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    report = get_automation_coverage(account_id, db, user)
+    book = Workbook()
+    sheet = book.active
+    sheet.title = 'Automation Coverage'
+    sheet.append([f"Mantri Webcity · Sakhaa snapshot checked {report['checked_on']} (IST)"])
+    sheet.merge_cells('A1:E1')
+    sheet['A1'].font = Font(bold=True)
+    sheet.append(['Automation Name', 'Total Leads', 'Total Entered', 'Not Entered', 'Steps reached and outcomes'])
+    for cell in sheet[2]:
+        cell.font = Font(bold=True, color='FFFFFF')
+        cell.fill = PatternFill('solid', fgColor='740F30')
+    for flow in report['flows']:
+        sheet.append([flow[key] for key in ('name', 'total_leads', 'total_entered', 'not_entered', 'outcomes')])
+        for column in ('A', 'E'):
+            sheet[f'{column}{sheet.max_row}'].alignment = Alignment(wrap_text=True, vertical='top')
+    for column, width in zip('ABCDE', (58, 16, 16, 16, 85)):
+        sheet.column_dimensions[column].width = width
+    sheet.freeze_panes = 'B3'
+    sheet.auto_filter.ref = f'A2:E{sheet.max_row}'
+    sheet.append(['Blank counts are unavailable. Dispatch totals use reported handoffs.'])
+    sheet.merge_cells(start_row=sheet.max_row, start_column=1, end_row=sheet.max_row, end_column=5)
+
+    output = BytesIO()
+    book.save(output)
+    filename = f"Mantri_Webcity_Automation_Coverage_{report['checked_on']}.xlsx"
+    return Response(output.getvalue(),
+                    media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    headers={'Content-Disposition': f'attachment; filename="{filename}"', 'Cache-Control': 'no-store'})
+
+
 @router.get('/{account_id}/performance')
 @router.post('/{account_id}/performance/refresh')
 def advertising_performance(account_id: int, daily_start: date | None = None,

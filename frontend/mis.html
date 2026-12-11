@@ -3370,7 +3370,10 @@
                 dateStyle: 'long', timeZone: 'Asia/Kolkata',
             }).format(new Date(report.checked_on + 'T00:00:00Z'));
             host.innerHTML = `
-                <h2 id="webcityAutomationTitle">Automation Coverage</h2>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+                    <h2 id="webcityAutomationTitle">Automation Coverage</h2>
+                    <button type="button" class="btn btn-secondary" id="webcityAutomationExcel">Download Excel</button>
+                </div>
                 <p>Live automations in the Sakhaa snapshot checked on ${escapeHtml(checked)} (IST).
                     Blank cells indicate unavailable counts. Dispatch totals use reported handoffs.</p>
                 <div tabindex="0" role="region" aria-labelledby="webcityAutomationTitle" style="overflow:auto">
@@ -3391,6 +3394,12 @@
                         </tr>`).join('')}</tbody>
                     </table>
                 </div>`;
+            const button = host.querySelector('#webcityAutomationExcel');
+            button.addEventListener('click', () => {
+                if (selectedAccountId !== accountId) return;
+                downloadWebcityWorkbook(button, `/mantri-webcity/${accountId}/automation-coverage/export`,
+                    `Mantri_Webcity_Automation_Coverage_${report.checked_on}.xlsx`);
+            });
         } catch {
             if (!host.isConnected || selectedAccountId !== accountId) return;
             host.innerHTML = '<h2>Automation Coverage</h2><p role="status">Automation coverage could not load.</p>';
@@ -3513,18 +3522,22 @@
 
     async function downloadMantriExcel(accountId) {
         if (accountId !== selectedAccountId || !mantriSelectedRange) return;
-        const button = $('mantriExcel');
+        const query = new URLSearchParams(mantriSelectedRange);
+        return downloadWebcityWorkbook($('mantriExcel'), `/mantri-webcity/${accountId}/daily-counts/export?${query}`,
+            `Mantri_MIS_${mantriSelectedRange.start}_to_${mantriSelectedRange.end}.xlsx`);
+    }
+
+    async function downloadWebcityWorkbook(button, path, filename) {
         button.disabled = true;
         try {
-            const query = new URLSearchParams(mantriSelectedRange);
-            const response = await fetch(API + `/mantri-webcity/${accountId}/daily-counts/export?${query}`, {
+            const response = await fetch(API + path, {
                 headers:token ? {Authorization:'Bearer ' + token} : {}
             });
             if (!response.ok) throw new Error((await response.json().catch(()=>({}))).detail || 'Excel download failed');
             const url = URL.createObjectURL(await response.blob());
             const link = document.createElement('a');
             link.href = url;
-            link.download = `Mantri_MIS_${mantriSelectedRange.start}_to_${mantriSelectedRange.end}.xlsx`;
+            link.download = filename;
             link.click();
             setTimeout(()=>URL.revokeObjectURL(url),1000);
         } catch (error) { toast(error.message,true); }
