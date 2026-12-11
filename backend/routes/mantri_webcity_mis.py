@@ -67,6 +67,8 @@ def export_automation_coverage(account_id: int, db: Session = Depends(get_db),
     sheet.merge_cells(start_row=sheet.max_row, start_column=1, end_row=sheet.max_row, end_column=7)
     sheet.append(['Blank lead counts are unavailable. Dispatch totals use reported handoffs.'])
     sheet.merge_cells(start_row=sheet.max_row, start_column=1, end_row=sheet.max_row, end_column=7)
+    sheet.append(['Type describes the current flow. Outcomes include historical runs.'])
+    sheet.merge_cells(start_row=sheet.max_row, start_column=1, end_row=sheet.max_row, end_column=7)
 
     output = BytesIO()
     book.save(output)
