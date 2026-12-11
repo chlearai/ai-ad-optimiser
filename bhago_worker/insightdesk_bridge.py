@@ -527,7 +527,8 @@ def campaign_attempt_budget(run, rows, today=None):
                     raise ValueError('Third attempt is approved only for twice-unconnected leads')
         return 1
     if run.get('requested_by')=='daily_backlog':
-        budgets={2-len(row.get('prior_calls',[])) for row in rows}
+        from backlog import remaining_lead_attempts
+        budgets={remaining_lead_attempts(row) for row in rows}
         if len(budgets)!=1 or not budgets.issubset({1,2}):
             raise ValueError('Pending attempt budgets need separate campaigns.')
         return budgets.pop()

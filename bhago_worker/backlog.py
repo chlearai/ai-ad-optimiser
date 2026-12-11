@@ -12,6 +12,13 @@ def is_merch_catchup(recipient, day):
     return day == MERCH_CATCHUP_DAY and ref.get('source') == 'swiggy' and ref.get('title') == MERCH_TAB
 
 
+def remaining_lead_attempts(recipient):
+    prior = recipient.get('prior_calls', [])
+    if prior and is_merch_catchup(recipient, recipient.get('_merch_catchup_day')):
+        return 1
+    return 2 - len(prior)
+
+
 def eligible(recipients, today, states, moment=None, lead_callbacks=False, phone_history=None, blocked_phones=None, merch_catchup=False):
     yesterday=today-dt.timedelta(days=1)
     result=[]
@@ -34,18 +41,22 @@ def eligible(recipients, today, states, moment=None, lead_callbacks=False, phone
             if prior.get('state') in ('submitted','complete','uncertain','awaiting_second_attempt','held_review') and not callback:
                 continue
         row=dict(recipient)
+        if full_merch:
+            row['_merch_catchup_day'] = today.isoformat()
         if phone_history is not None:
-            from outcomes import merge_calls, lead_has_connected, lead_is_unconnected
+            from outcomes import merge_calls, lead_is_unconnected, TERMINAL
             known=merge_calls(phone_history.get(recipient['phone'],[]),(prior or {}).get('calls',[]))
-            if len(known)>=2:continue
-            if known and not lead_is_unconnected(known) and not (full_merch and lead_has_connected(known)):continue
+            if full_merch:
+                if any(c.get('Status','').casefold() not in TERMINAL for c in known):continue
+            elif len(known)>=2 or (known and not lead_is_unconnected(known)):
+                continue
             if known:row['prior_calls']=known
         if callback:row['_callback_due']=callback['due_at']
         row['_carryover']=bool(prior and prior.get('closed_campaign') and prior.get('state')=='pending')
         if prior and prior.get('calls'):
             from outcomes import merge_calls
             row['prior_calls']=merge_calls(row.get('prior_calls',[]),prior.get('calls',[]))
-            if len(row['prior_calls'])>=2:continue
+            if not full_merch and len(row['prior_calls'])>=2:continue
         result.append(row)
     return sorted(result,key=lambda r:(not bool(r.get('_callback_due')),r.get('_callback_due',''),r.get('sourceDate')!=yesterday.isoformat(),not r.get('_carryover',False),r.get('sourceDate',''),r['source_ref']['source'],r['source_ref']['row']))
 
@@ -96,14 +107,14 @@ def validate_lead_job(job, history=None, unresolved=None):
         p=''.join(filter(str.isdigit,r['phone']))[-10:]
         cs=merge_calls(normalized.get(p,[]),r.get('prior_calls',[]))
         if p in blocked:raise ValueError('Lead has an unresolved prior submission; no campaign was submitted.')
-        approved_merch = job.get('_merch_catchup_day') == today and is_merch_catchup(r, today) and lead_has_connected(cs)
+        approved_merch = job.get('_merch_catchup_day') == today and is_merch_catchup(r, today)
         if lead_has_connected(cs) and not approved_merch:raise ValueError('Previously connected lead excluded by phone history; no campaign was submitted.')
         if cs and not lead_is_unconnected(cs) and not approved_merch:raise ValueError('Unconnected outcome is not confirmed; lead held for review, no campaign submitted.')
         if any(c.get('Status','').casefold() not in TERMINAL for c in cs):raise ValueError('Lead call history is not terminal; no campaign was submitted.')
         if len(cs)!=len(merge_calls(r.get('prior_calls',[]),[])):
             raise ValueError('Lead history changed after selection; no campaign was submitted.')
         exception=(job.get('approved_extra_attempt_date')==dt.datetime.now(IST).date().isoformat() and r.get('approved_attempt_limit')==3)
-        if len(cs)>=(3 if exception else 2):raise ValueError('Lead attempt limit reached; no campaign was submitted.')
+        if not approved_merch and len(cs)>=(3 if exception else 2):raise ValueError('Lead attempt limit reached; no campaign was submitted.')
 
 
 def plan(kind, today, moment=None):
@@ -205,7 +216,7 @@ def select_batch(queue,batch_size=30):
     selected=[];phones=set()
     budget=None
     for row in queue:
-        remaining=2-len(row.get('prior_calls',[]))
+        remaining=remaining_lead_attempts(row)
         if budget is not None and budget!=remaining:break
         budget=remaining
         if row['phone'] in phones:continue
@@ -291,6 +302,8 @@ def select_planned(run, live_rows):
         if ref['spreadsheet_id'] not in READ_ONLY_WORKBOOKS:
             live['source_ref']['row_id']=ref['row_id']
         if 'prior_calls' in old:live['prior_calls']=old['prior_calls']
+        if is_merch_catchup(live, run.get('_merch_catchup_day')):
+            live['_merch_catchup_day']=run['_merch_catchup_day']
         if old.get('approved_attempt_limit')==3:live['approved_attempt_limit']=3
         result.append(live)
     return result
