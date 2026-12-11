@@ -2,7 +2,7 @@
 
 ROWS = (
     ("Generic Nurture · 21-day Controller", 73, 21, 52, "Matched cohort for 6–10 December 2026 IST. Step counts for this cohort are unavailable."),
-    ("Generic · Dispatch D02", 25, 25, 0, "WhatsApp step reached 21, 0 sends recorded, 10 step failures."),
+    ("Generic · Dispatch D02", 25, 25, 0, "Current flow: trigger and exit only. Historical Sakhaa Step Performance for the removed WhatsApp action (d2-no_visit-send): 21 reached, 0 in the Sent column, 7 in Read, 10 in Failed."),
     ("Generic · Dispatch D03", 22, 22, 0, "Email step reached 11, 10 sent, 1 step failure."),
     ("Generic · Dispatch D05", 20, 20, 0, "WhatsApp step reached 10, 0 sends recorded, 7 step failures."),
     ("Generic · Dispatch D07", 0, 0, 0, "0 handoffs reached."),
