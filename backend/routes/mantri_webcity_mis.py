@@ -26,6 +26,15 @@ BASELINE = [
 BASELINE_CHECKED = '2026-11-22T14:37:31+00:00'
 
 
+@router.get('/{account_id}/automation-coverage')
+def get_automation_coverage(account_id: int, db: Session = Depends(get_db),
+                            user=Depends(get_current_user_required)):
+    from backend.services.mantri_automation_coverage import automation_coverage
+
+    access(account_id, db, user)
+    return automation_coverage()
+
+
 @router.get('/{account_id}/performance')
 @router.post('/{account_id}/performance/refresh')
 def advertising_performance(account_id: int, daily_start: date | None = None,

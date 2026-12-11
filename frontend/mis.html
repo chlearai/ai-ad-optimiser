@@ -3361,6 +3361,42 @@
         }
     }
 
+    async function renderWebcityAutomationCoverage(accountId, host) {
+        try {
+            const report = await api('GET', `/mantri-webcity/${accountId}/automation-coverage`);
+            if (!host.isConnected || selectedAccountId !== accountId) return;
+            const count = value => value == null ? '' : Number(value).toLocaleString('en-IN');
+            const checked = new Intl.DateTimeFormat('en-IN', {
+                dateStyle: 'long', timeZone: 'Asia/Kolkata',
+            }).format(new Date(report.checked_on + 'T00:00:00Z'));
+            host.innerHTML = `
+                <h2 id="webcityAutomationTitle">Automation Coverage</h2>
+                <p>Live automations in the Sakhaa snapshot checked on ${escapeHtml(checked)} (IST).
+                    Blank cells indicate unavailable counts. Dispatch totals use reported handoffs.</p>
+                <div tabindex="0" role="region" aria-labelledby="webcityAutomationTitle" style="overflow:auto">
+                    <table aria-labelledby="webcityAutomationTitle">
+                        <thead><tr>
+                            <th scope="col">Automation Name</th>
+                            <th scope="col">Total Leads</th>
+                            <th scope="col">Total Entered</th>
+                            <th scope="col">Not Entered</th>
+                            <th scope="col">Steps reached and outcomes</th>
+                        </tr></thead>
+                        <tbody>${report.flows.map(flow => `<tr>
+                            <th scope="row">${escapeHtml(flow.name)}</th>
+                            <td>${count(flow.total_leads)}</td>
+                            <td>${count(flow.total_entered)}</td>
+                            <td>${count(flow.not_entered)}</td>
+                            <td>${escapeHtml(flow.outcomes)}</td>
+                        </tr>`).join('')}</tbody>
+                    </table>
+                </div>`;
+        } catch {
+            if (!host.isConnected || selectedAccountId !== accountId) return;
+            host.innerHTML = '<h2>Automation Coverage</h2><p role="status">Automation coverage could not load.</p>';
+        }
+    }
+
     async function renderMantriWebcityCounts(account, range = null) {
         const accountId = account.id;
         try {
@@ -3421,10 +3457,17 @@
                     <button class="btn btn-primary" type="submit">Save counts</button>
                     <span id="mantriSaveStatus" role="status"></span>
                 </form></details>` : ''}
+            </section>
+            <section id="webcityAutomationCoverage" style="margin:16px auto">
+                <p role="status">Loading automation coverage…</p>
             </section>`;
             const scrollArea = $('mantriDailyMis').querySelector('.mantri-scroll');
             scrollArea.scrollTop = scrollArea.scrollHeight;
-            await Promise.all([renderMantriWebcityPerformance(accountId), renderMantriWebcityLeadAgeing(accountId)]);
+            await Promise.all([
+                renderMantriWebcityPerformance(accountId),
+                renderMantriWebcityLeadAgeing(accountId),
+                renderWebcityAutomationCoverage(accountId, $('webcityAutomationCoverage')),
+            ]);
         } catch (error) {
             if (selectedAccountId === accountId) {
                 $('reportContent').innerHTML = webcityLeadAgeingSection(accountId) + '<p id="mantriLoadError" role="alert"></p>';
