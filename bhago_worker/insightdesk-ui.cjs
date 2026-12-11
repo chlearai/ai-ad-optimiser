@@ -124,16 +124,22 @@ exports.run=async function(ctx,request) {
     }
     const retrySettings=require('./retry-settings.cjs');
     await retrySettings.configure(page,job.totalAttempts??2,job.type);
-    const mode=page.getByRole('button',{name:'Send Now Calls start immediately',exact:true});
-    if(!(await mode.getAttribute('class')).includes('border-primary')) await mode.click();
-    if(!(await mode.getAttribute('class')).includes('border-primary')) throw new Error('Send Now mode is not selected');
     if(await page.getByPlaceholder('Enter',{exact:true}).inputValue()!==job.campaignName) throw new Error('Campaign name mismatch');
     if(await page.getByRole('button',{name:settings.agent,exact:true}).count()!==1) throw new Error('Agent mismatch');
     const caller=page.getByRole('button',{name:new RegExp('^'+settings.number.replace('+','\\+'))});
     if(await caller.count()!==1) throw new Error('Caller number mismatch');
     await require('./calling-window.cjs').configureCallingHours(page,`${startHour}:00`);
+    const mode=page.getByRole('button',{name:'Send Now Calls start immediately',exact:true});
+    await mode.click();
+    if(!(await mode.getAttribute('class')).split(/\s+/).includes('border-primary')) throw new Error('Send Now mode is not selected');
     const submit=page.getByRole('button',{name:'Send Now',exact:true});
-    if(!await submit.isEnabled()) throw new Error('Samvaad launch unavailable');
+    // Wait for the form to validate after closing the hours dialog. A trial
+    // click performs Playwright's readiness checks without submitting anything.
+    try {
+      await submit.click({trial:true,timeout:12000});
+    } catch {
+      throw new Error('Samvaad Send Now did not become ready after verifying campaign settings. No call was submitted.');
+    }
     await page.screenshot({path:path.join(PRIVATE,'jobs',request.runId+'-ready.png'),fullPage:true});
     if(request.stage==='insightdesk_preflight') {
       fs.writeFileSync(resultFile,JSON.stringify({state:'preview_verified',campaignName:job.campaignName,recipientCount:job.recipients.length,caller:settings.number,agent:settings.agent,columns:await table.getByRole('columnheader').allTextContents(),verifiedAt:new Date().toISOString()}));
