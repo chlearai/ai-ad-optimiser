@@ -3201,7 +3201,9 @@
             host.innerHTML = `<style>
                 #webcityAdvertising {margin-bottom:28px}
                 #webcityAdvertising h2 {font-size:20px;border-bottom:2px solid #740f30;padding-bottom:12px;margin:0 0 16px}
-                #webcityAdvertising .webcity-panels {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+                #webcityAdvertising .webcity-panels {display:grid;grid-template-columns:minmax(0,1fr)}
+                #webcityAdvertising[data-view="daily"] [aria-label="Cumulative performance"],
+                #webcityAdvertising[data-view="cumulative"] [aria-label="Daily performance"] {display:none}
                 #webcityAdvertising .webcity-panel {min-width:0;border:1px solid var(--color-border);border-radius:8px;padding:14px;background:var(--color-bg-card)}
                 #webcityAdvertising .webcity-controls {display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:14px}
                 #webcityAdvertising .webcity-controls h3 {font-size:14px;margin:0}
@@ -3473,6 +3475,45 @@
         }
     }
 
+    function mountWebcityReports(previous) {
+        const reports = [
+            ['Daily Performance','webcityAdvertising','daily'],
+            ['Cumulative Performance','webcityAdvertising','cumulative'],
+            ['Mantri Spend Sync','mantriSpend'],
+            ['CRM Lead Ageing','webcityLeadAgeing'],
+            ['Calls and CRM Leads','mantriDailyMis'],
+            ['Automation Coverage','webcityAutomationCoverage']
+        ];
+        const nav = document.createElement('div');
+        nav.id = 'webcityReports';
+        nav.setAttribute('role','group');
+        nav.setAttribute('aria-label','Mantri Webcity reports');
+        $('reportContent').prepend(nav);
+        const panels = new Set(reports.map(([,id]) => $(id)));
+        let callsOpened = false;
+        function select(index) {
+            const [,id,view] = reports[index];
+            nav.dataset.active = index;
+            Array.from(nav.children).forEach((button,i) => button.setAttribute('aria-pressed', i === index));
+            panels.forEach(panel => panel.hidden = panel.id !== id);
+            if (view) $(id).dataset.view = view;
+            if (id === 'mantriDailyMis' && !callsOpened) {
+                const area = $(id).querySelector('.mantri-scroll');
+                area.scrollTop = area.scrollHeight;
+                callsOpened = true;
+            }
+        }
+        reports.forEach(([label,id],index) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = label;
+            button.setAttribute('aria-controls',id);
+            button.onclick = () => select(index);
+            nav.append(button);
+        });
+        select(Number(previous || 0));
+    }
+
     async function renderMantriWebcityCounts(account, range = null) {
         const accountId = account.id;
         try {
@@ -3482,8 +3523,14 @@
             mantriSelectedRange = {start:data.start || data.rows[0]?.date, end:data.end || data.through};
             const count = value => value === null || value === undefined ? '—' : Number(value).toLocaleString('en-IN');
             const day = value => value.split('-').reverse().join('-');
+            const previous = $('webcityReports')?.dataset.active;
             $('reportContent').innerHTML = `<section id="webcityAdvertising" aria-label="Webcity advertising performance"><p role="status">Loading advertising performance…</p></section>${webcityLeadAgeingSection(accountId)}<section id="mantriDailyMis" style="max-width:900px;margin:16px auto">
                 <style>
+                    #webcityReports {display:flex;flex-wrap:wrap;gap:6px;margin-bottom:20px;padding-bottom:10px;border-bottom:1px solid var(--color-border)}
+                    #webcityReports button {flex:1 1 145px;padding:11px 8px;border:1px solid var(--color-border);border-radius:7px;background:var(--color-bg-card);color:var(--color-text-primary);font-family:inherit;font-size:14px;font-weight:600;cursor:pointer}
+                    #webcityReports button:hover {border-color:#b45472}
+                    #webcityReports button[aria-pressed=true] {background:#740f30;color:white;border-color:#740f30}
+                    #webcityReports ~ section[hidden] {display:none!important}
                     #mantriDailyMis table {width:100%;border-collapse:collapse;table-layout:fixed;background:var(--color-bg-card);font-size:clamp(14px,1.6vw,19px)}
                     #mantriDailyMis th,#mantriDailyMis td {border:1px solid var(--color-text-secondary);padding:10px 6px;text-align:center;color:var(--color-text-primary);height:44px;box-sizing:border-box;line-height:22px}
                     #mantriDailyMis th {font-weight:600;background:#740f30;color:#fff;position:sticky;top:0;z-index:2}
@@ -3537,8 +3584,7 @@
             <section id="webcityAutomationCoverage" style="margin:16px auto">
                 <p role="status">Loading automation coverage…</p>
             </section>`;
-            const scrollArea = $('mantriDailyMis').querySelector('.mantri-scroll');
-            scrollArea.scrollTop = scrollArea.scrollHeight;
+            mountWebcityReports(previous);
             await Promise.all([
                 renderMantriWebcityPerformance(accountId),
                 renderMantriWebcityLeadAgeing(accountId),

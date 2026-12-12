@@ -16,6 +16,24 @@ w.fetch=async(url,opts)=>{requests.push(url);return {ok:true,json:async()=>url.i
 (async()=>{
     w.setTestAccounts([{id:42,name:'Mantri Webcity'}]);
     await w.selectAccount(42);
+    const tabs = [...w.document.querySelectorAll('#webcityReports button')];
+    assert.equal(tabs.length,6);
+    assert.equal(tabs[0].getAttribute('aria-pressed'),'true');
+    const initialRequests = requests.length;
+    tabs.forEach((tab,i) => {
+        tab.click();
+        const visible = [...w.document.querySelectorAll('#webcityReports ~ section')].filter(el=>!el.hidden);
+        assert.deepEqual(visible.map(el=>el.id),[tab.getAttribute('aria-controls')]);
+        if(i<2) {
+            const panels = [...visible[0].querySelectorAll('.webcity-panel')];
+            assert.deepEqual(panels.filter(el=>w.getComputedStyle(el).display!=='none').map(el=>el.querySelector('h3').textContent),[tab.textContent]);
+        }
+    });
+    assert.equal(requests.length,initialRequests);
+    tabs[4].click();
+    await w.renderMantriWebcityCounts({id:42});
+    assert.equal(w.document.querySelector('#webcityReports [aria-pressed=true]').textContent,'Calls and CRM Leads');
+    w.document.querySelector('#webcityReports button').click();
     const host=w.document.getElementById('webcityAdvertising');
     assert.equal(host.querySelectorAll('table').length,2);
     for (const heading of w.document.querySelectorAll('#webcityAdvertising thead th, #mantriDailyMis thead th')) {
