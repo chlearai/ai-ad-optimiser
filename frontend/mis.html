@@ -3273,8 +3273,68 @@
         return renderMantriWebcityPerformance(accountId);
     }
 
+    function mountSpend(accountId) {
+        const host = $('mantriSpend');
+        if (!host || host.dataset.ready) return;
+        host.dataset.ready = '1';
+        host.innerHTML = `
+          <style>
+          #mantriSpend {margin:18px auto;padding:22px}
+          #mantriSpend .actions {display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+          #mantriSpend table {width:100%;font-variant-numeric:tabular-nums;border-collapse:collapse}
+          #mantriSpend :is(td,th) {text-align:right;padding:8px;border-bottom:1px solid var(--color-border)}
+          #mantriSpend :is(td,th):first-child {text-align:left}
+          #mantriSpend summary {cursor:pointer;padding:12px 0;font-weight:600}
+          #mantriSpend textarea {width:100%;padding:10px;font:inherit}
+          </style>
+          <div class="actions"><h2 style="margin-right:auto">Mantri Spend Sync</h2>
+          <button class="btn btn-secondary" data-op="check">Health check</button>
+          <button hidden class="btn btn-primary" data-op="run">Run now</button></div>
+          <p>Daily at 1 a.m. IST via Codex · Previous day only</p>
+          <p><a target="_blank" rel="noopener" href="https://docs.google.com/spreadsheets/d/12BHH2rGLIyWUUBxslI0M5bKc_Sd8nKGOoYcoMh9gLH8/edit#gid=1050812622">Day Wise · Amount spent ↗</a> →
+          <a target="_blank" rel="noopener" href="https://docs.google.com/spreadsheets/d/1ctcG8CtrXAc9prEdVWPG8OquoH-hUO8Y/edit#gid=1923753388">Daily Log · Facebook Q ↗</a></p>
+          <p>Health covers 14 completed days. Run now repairs differences since 4 Dec 2026 through yesterday.</p>
+          <p role="status"></p><div style="overflow:auto"><table hidden><thead><tr><th>Date</th><th>Day Wise</th><th>Daily Log</th><th>Status</th></tr></thead><tbody></tbody></table></div>
+          <details><summary>Prompt & version history</summary>
+          <p>Saved for reference. Editing this text does not change the automated rules or schedule.</p>
+          <select aria-label="Prompt version"></select><textarea aria-label="Prompt" rows="4" maxlength="3000"></textarea>
+          <button hidden class="btn btn-secondary" data-op="save">Save version</button></details>
+          <details><summary>Manual run history</summary><div class="runs" style="white-space:pre-line"></div></details>`;
+        const el = s=>host.querySelector(s), msg=el('[role=status]'), input=el('textarea');
+        const money = v=>v==null?'—':v.toLocaleString('en-IN',{style:'currency',currency:'INR'});
+        async function send(action) {
+            host.querySelectorAll('button').forEach(b=>b.disabled=true);
+            msg.textContent='Loading…';
+            try {
+                const data=await api('POST','/mantri-webcity/'+accountId+'/spend-sync',{action,prompt:action==='save'?input.value:''});
+                if(action==='view'||action==='save'){
+                    const versions=[...data.history,{at:'Original',text:data.default}], list=el('select');
+                    list.replaceChildren(...versions.map((v,i)=>new Option(v.at,String(i))));
+                    list.onchange=()=>input.value=versions[list.selectedIndex].text;
+                    list.onchange();
+                    input.readOnly=!data.admin;
+                    for(const op of ['run','save']) el('[data-op='+op+']').hidden=!data.admin;
+                }
+                el('.runs').textContent=data.runs.join('\n')||'No manual runs yet.';
+                msg.textContent=data.message||(action==='save'?'Version saved.':'');
+                if(action==='check'||action==='run'){
+                    el('table').hidden=!data.rows;
+                    el('tbody').replaceChildren();
+                    for(const r of data.rows||[]){
+                        const tr=el('tbody').insertRow();
+                        for(const value of [r.day,money(r.source),money(r.target),r.status]) tr.insertCell().textContent=value;
+                        tr.lastChild.style.color=r.status==='Matched'?'#24755b':r.status==='Before launch'?'inherit':'#a25c13';
+                    }
+                }
+            } catch(e){msg.textContent=e.message;el('table').hidden=true;}
+            finally {host.querySelectorAll('button').forEach(b=>b.disabled=false);}
+        }
+        host.querySelectorAll('button').forEach(b=>b.onclick=()=>send(b.dataset.op));
+        send('view').then(()=>send('check'));
+    }
+
     function webcityLeadAgeingSection(accountId) {
-        return `<section id="webcityLeadAgeing" class="card" aria-labelledby="webcityLeadAgeingTitle">
+        return `<section class=card id=mantriSpend></section><section id="webcityLeadAgeing" class="card" aria-labelledby="webcityLeadAgeingTitle">
             <style>
                 #webcityLeadAgeing {margin:24px 0}
                 #webcityLeadAgeing .ageing-header {display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
@@ -3303,6 +3363,7 @@
     async function renderMantriWebcityLeadAgeing(accountId, sync = false) {
         const host = $('webcityLeadAgeing');
         if (!host || selectedAccountId !== accountId) return;
+        mountSpend(accountId);
         const refresh = host.querySelector('button');
         if (refresh.disabled) return;
         const status = host.querySelector('.ageing-status');

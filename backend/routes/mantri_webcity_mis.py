@@ -349,3 +349,53 @@ def save_daily_counts(account_id: int, body: VerifiedDay, db: Session = Depends(
         db.add(AppSetting(key=key, value=json.dumps(saved)))
     db.commit()
     return {'saved': True, **build_report(saved)}
+
+class SpendAction(BaseModel):
+    action: str
+    prompt: str = Field(default='', max_length=3000)
+
+
+@router.post('/{account_id}/spend-sync')
+def spend_sync(account_id: int, body: SpendAction, db: Session = Depends(get_db),
+               user=Depends(get_current_user_required)):
+    from backend.services import mantri_spend as spend
+    access(account_id, db, user, edit=body.action in ('save','run'))
+    if body.action not in ('save','run','check','view'):
+        raise HTTPException(400,'Unknown action')
+    key = f'mantri_spend_{account_id}'
+    item = db.query(AppSetting).filter_by(key=key).first()
+    state = json.loads(item.value) if item else dict(history=[],runs=[])
+    now = datetime.now(IST)
+    stamp = now.strftime('%d %b %Y %H:%M IST')
+    result = {}
+    if body.action == 'save':
+        if not body.prompt.strip():
+            raise HTTPException(400,'Enter instructions first.')
+        state['history'] = [dict(at=stamp,text=body.prompt.strip())]+state['history'][:19]
+    if body.action in ('check','run'):
+        if not sheet_refresh_lock.acquire(False):
+            raise HTTPException(409,'Another update is running. Please check again shortly.')
+        try:
+            account = db.query(Account).filter_by(id=account_id).first()
+            run = body.action == 'run'
+            days = max(14,(now.date()-spend.START).days) if run else 14
+            result = spend.sync(account,now.date(),run,days)
+            unresolved = sum(r['status'] not in ('Matched','Before launch') for r in result['rows'])
+            result['rows'] = result['rows'][:14]
+            result['message'] = f"{stamp} · {body.action} · {result['updated']} updated · {unresolved} to review"
+        except Exception as exc:
+            code = getattr(getattr(exc,'response',None),'status_code',None)
+            if str(exc) == 'Drive access required':
+                code = 'Configure MANTRI_GOOGLE_SA_JSON with access to both files'
+            result['message'] = f"{stamp} · {body.action} unverified ({code or type(exc).__name__}). Check Google access and workbook layout before retrying."
+        finally:
+            sheet_refresh_lock.release()
+        if run:
+            state['runs'] = [result['message']]+state['runs'][:19]
+    if body.action in ('save','run'):
+        if not item:
+            item = AppSetting(key=key)
+            db.add(item)
+        item.value = json.dumps(state)
+        db.commit()
+    return dict(**state, **result, default=spend.DEFAULT, admin=user.role in ('admin','superadmin'))
