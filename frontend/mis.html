@@ -3475,6 +3475,70 @@
         }
     }
 
+    let sheetTimer;
+    function showSheetStatus(accountId) {
+        const host=$('sheetStatus'), path='/mantri-webcity/'+accountId+'/sheet-status';
+        const files=['12BHH2rGLIyWUUBxslI0M5bKc_Sd8nKGOoYcoMh9gLH8','1ctcG8CtrXAc9prEdVWPG8OquoH-hUO8Y'];
+        const tabs=[['MIS',0,0],['Day Wise',0,1050812622],['LEADS META',0,152362611],['Daily Log',1,1923753388],['Meta Overview',1,1776949942]];
+        if(!host.dataset.ready){
+            host.dataset.ready='1';
+            host.innerHTML=`<style>
+            #sheetStatus{padding:22px;margin:16px auto}
+            #sheetStatus table{width:100%;border-collapse:collapse;font-size:14px}
+            #sheetStatus :is(td,th){padding:12px 9px;text-align:left;border-bottom:1px solid var(--color-border)}
+            #sheetStatus a{color:inherit;font-weight:600;text-decoration:underline}
+            #sheetStatus :is(input,select,button){padding:8px;border:1px solid var(--color-border);border-radius:6px;font:inherit}
+            #sheetStatus button{background:#740f30;color:white;cursor:pointer}
+            #sheetStatus details{margin-top:18px} #sheetStatus summary{cursor:pointer}
+            #sheetStatus form{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding-top:14px}
+            </style><button style="float:right" id="checkSheets">Refresh status</button><h2>Sheet Status</h2>
+            <p>Daily cutoff · 1 a.m. IST · Previous completed day</p>
+            <p id="sheetClock" role="status">Loading verification log…</p>
+            <div style="overflow:auto"><table><thead><tr><th>Open tab</th><th>Status</th><th>Through</th><th>Last update logged</th><th>Last checked</th><th>Details</th></tr></thead><tbody></tbody></table></div>
+            <p>Each row shows the latest recorded check. Opening a sheet or refreshing this log does not change its verification time.</p>
+            <details hidden><summary>Record verification</summary><form>
+            ${tabs.map(([name])=>`<label><input type="checkbox" name="tab" value="${name}"> ${name}</label>`).join('')}
+            <label>Through <input type="date" required name="through"></label>
+            <select aria-label="Result" name="result"><option>Verified</option><option>Review</option><option>Blocked</option></select>
+            <label><input type="checkbox" name="updated"> Updated</label>
+            <input required name="note" maxlength="180" placeholder="Summary without contact details" style="flex:1;min-width:240px">
+            <button>Save check</button></form></details>`;
+        }
+        const form=host.querySelector('form'), clock=host.querySelector('#sheetClock');
+        async function refresh(){
+            if(!host.isConnected||host.hidden||selectedAccountId!==accountId)return;
+            try{
+                const data=await api('GET',path);
+                if(!data?.rows||!data.expected)throw Error('Verification log unavailable');
+                host.querySelector('details').hidden=!data.admin;
+                if(!form.elements.through.value)form.elements.through.value=data.expected;
+                let review=0;
+                host.querySelector('tbody').innerHTML=tabs.map(([name,f,g])=>{
+                    const r=data.rows[name]||{};
+                    let status=r.result||'Unchecked';
+                    if(status==='Verified'&&r.through<data.expected)status='Overdue';
+                    if(status!=='Verified')review++;
+                    return `<tr><td><a href="https://docs.google.com/spreadsheets/d/${files[f]}/edit#gid=${g}" target="_blank" rel="noopener">${name}</a></td>
+                    <td><strong style="color:${status==='Verified'?'#19734d':'#a15b18'}">${escapeHtml(status)}</strong></td>
+                    ${[r.through,r.updated,r.checked,r.note].map(v=>'<td>'+escapeHtml(v||'—')+'</td>').join('')}</tr>`;
+                }).join('');
+                clock.textContent=(review?review+' to review':'All five verified')+' · Log refreshed '+data.clock+' · Refreshes every 30 seconds';
+            }catch(e){clock.textContent='Could not refresh. Displayed checks may be stale. '+e.message;}
+        }
+        form.onsubmit=async e=>{
+            e.preventDefault();
+            const f=new FormData(form), picked=f.getAll('tab');
+            if(!picked.length)return toast('Choose at least one tab',true);
+            try{
+                await api('POST',path,{tabs:picked,through:f.get('through'),result:f.get('result'),updated:f.has('updated'),note:f.get('note')});
+                form.reset(); await refresh();
+            }catch(err){toast(err.message,true);}
+        };
+        host.querySelector('#checkSheets').onclick=refresh;
+        refresh();
+        sheetTimer=setInterval(()=>{if(!host.isConnected||host.hidden)clearInterval(sheetTimer);else if(!document.hidden)refresh()},30000);
+    }
+
     function mountWebcityReports(previous) {
         const reports = [
             ['Daily Performance','webcityAdvertising','daily'],
@@ -3482,7 +3546,8 @@
             ['Mantri Spend Sync','mantriSpend'],
             ['CRM Lead Ageing','webcityLeadAgeing'],
             ['Calls and CRM Leads','mantriDailyMis'],
-            ['Automation Coverage','webcityAutomationCoverage']
+            ['Automation Coverage','webcityAutomationCoverage'],
+            ['Sheet Status','sheetStatus']
         ];
         const nav = document.createElement('div');
         nav.id = 'webcityReports';
@@ -3496,6 +3561,8 @@
             nav.dataset.active = index;
             Array.from(nav.children).forEach((button,i) => button.setAttribute('aria-pressed', i === index));
             panels.forEach(panel => panel.hidden = panel.id !== id);
+            clearInterval(sheetTimer);
+            if(id==='sheetStatus')showSheetStatus(selectedAccountId);
             if (view) $(id).dataset.view = view;
             if (id === 'mantriDailyMis' && !callsOpened) {
                 const area = $(id).querySelector('.mantri-scroll');
@@ -3581,6 +3648,7 @@
                     <span id="mantriSaveStatus" role="status"></span>
                 </form></details>` : ''}
             </section>
+            <section id="sheetStatus" class="card" hidden></section>
             <section id="webcityAutomationCoverage" style="margin:16px auto">
                 <p role="status">Loading automation coverage…</p>
             </section>`;

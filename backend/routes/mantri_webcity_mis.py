@@ -15,6 +15,51 @@ router = APIRouter(prefix='/api/mantri-webcity', tags=['Mantri Webcity MIS'])
 IST = timezone(timedelta(hours=5, minutes=30))
 START = date(2026, 11, 17)
 sheet_refresh_lock = Lock()
+
+
+class SheetCheck(BaseModel):
+    tabs: list[str]
+    through: date
+    result: str
+    updated: bool = False
+    note: str = Field(max_length=180)
+
+
+@router.get('/{account_id}/sheet-status')
+def sheet_status(account_id: int, response: Response, db: Session = Depends(get_db),
+                 user=Depends(get_current_user_required)):
+    access(account_id, db, user)
+    response.headers['Cache-Control'] = 'no-store'
+    item = db.query(AppSetting).filter_by(key=f'webcity_sheet_checks_{account_id}').first()
+    now = datetime.now(IST)
+    return dict(rows=json.loads(item.value) if item else {}, admin=user.role in ('admin','superadmin'),
+                expected=str(now.date()-timedelta(days=1)), clock=now.strftime('%d %b %H:%M IST'))
+
+
+@router.post('/{account_id}/sheet-status')
+def record_sheet_check(account_id: int, body: SheetCheck, db: Session = Depends(get_db),
+                       user=Depends(get_current_user_required)):
+    access(account_id, db, user, edit=True)
+    now = datetime.now(IST)
+    if (not body.tabs or set(body.tabs)-{'MIS','Day Wise','LEADS META','Daily Log','Meta Overview'}
+            or body.result not in ('Verified','Review','Blocked') or body.through > now.date()
+            or not body.note.strip()):
+        raise HTTPException(400,'Check the selected tabs, date and verification summary.')
+    key = f'webcity_sheet_checks_{account_id}'
+    item = db.query(AppSetting).filter_by(key=key).with_for_update().first()
+    rows = json.loads(item.value) if item else {}
+    stamp = now.strftime('%d %b %Y %H:%M IST')
+    for tab in body.tabs:
+        previous = rows.get(tab, {})
+        rows[tab] = dict(checked=stamp, through=str(body.through), result=body.result,
+                         note=body.note.strip(), updated=stamp if body.updated and body.result!='Blocked'
+                         else previous.get('updated'))
+    if not item:
+        item = AppSetting(key=key)
+        db.add(item)
+    item.value = json.dumps(rows)
+    db.commit()
+    return {'saved': True}
 # Verified from all Mantri CRM People and distinct Exotel Call SIDs on 22 Nov.
 BASELINE = [
     {'date': '2026-11-17', 'inbound': 4, 'outbound': 1, 'leads': 0},
