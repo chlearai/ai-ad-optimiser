@@ -603,9 +603,34 @@
             overflow-wrap: normal;
             hyphens: none;
         }
+        .dsu-finance-table {
+            display: block;
+            max-width: 100%;
+        }
+        .dsu-finance-table :is(.dsu-table, .dsu-table7) {
+            min-width: 48rem;
+            max-width: none;
+        }
+        .dsu-finance-table th,
+        .dsu-finance-table td:first-child {
+            word-break: normal;
+            overflow-wrap: normal;
+            hyphens: none;
+        }
+        .dsu-finance-table :is(.dsu-table, .dsu-table7) th {
+            max-width: none;
+            white-space: normal;
+        }
+        .dsu-finance-table .dsu-table :is(th, td):first-child {
+            min-width: 8rem;
+        }
+        .dsu-finance-table .dsu-table7 :is(th, td):first-child {
+            white-space: nowrap;
+        }
         @media print {
             .dsu-course-tables { grid-template-columns: minmax(0, 1fr); }
-            .dsu-course-panel .dsu-table { min-width: 0; }
+            .dsu-course-panel .dsu-table,
+            .dsu-finance-table :is(.dsu-table, .dsu-table7) { min-width: 0; }
         }
 
         /* Section / banner rows */
@@ -1633,7 +1658,7 @@
                 </div>
                 <p>Submitted Appls. = Google Appls. + Meta Appls.</p>
                 ${dsuFinanceSpendPeriod(data)}
-                <div class="report-table-container">
+                <div class="report-table-container dsu-finance-table" role="region" aria-label="Applications table" tabindex="0">
                     <table class="dsu-table">
                         <thead><tr>
                             <th>Course</th><th class="text-right">Submitted Appls.</th><th class="text-right">Google Appls.</th><th class="text-right">Meta Appls.</th>
@@ -1694,7 +1719,7 @@
                     <div class="report-title" style="font-size:0.9rem;">Budget by Campus/Program</div>
                 </div>
                 ${dsuFinanceSpendPeriod(data)}
-                <div class="report-table-container">
+                <div class="report-table-container dsu-finance-table" role="region" aria-label="Budget table" tabindex="0">
                     <table class="dsu-table">
                         <thead><tr>
                             <th>Course</th><th class="text-center" title="Live means at least one Google Ads campaign is enabled for the course.">Google Status</th>
@@ -1853,9 +1878,8 @@
                 </div>
 
                 ${dsuFinanceSpendPeriod(data)}
-                <div style="overflow-x:auto;">
-                <div class="report-table-container">
-<table class="dsu-table7">
+                <div class="report-table-container dsu-finance-table" role="region" aria-label="Monthly Summary table" tabindex="0">
+                <table class="dsu-table7">
                     <thead>
                         <tr>
                             <th>Date</th>
@@ -1887,7 +1911,6 @@
                     </tbody>
                 </table>
                 
-</div>
             </div>
         `;
 
