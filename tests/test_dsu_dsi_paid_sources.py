@@ -39,3 +39,8 @@ class PaidSourceTests(TestCase):
                 args = (db, account_id, "2026-12-04", "2026-12-04")
                 self.assertEqual(lsq_mirror.count_leads_by_course(*args), {"BCA": 1, "Unmapped": 1})
                 self.assertCountEqual([lead["course"] for lead in lsq_mirror.get_lead_details(*args)], ["BCA", "Unmapped"])
+
+            dsu_details = lsq_mirror.get_lead_details(db, 1, "2026-12-04", "2026-12-04", include_meta=True)
+            meta, = (row for row in dsu_details if row["source"] == "CHL-Meta")
+            self.assertEqual(meta["course"], "BCA")
+            self.assertEqual(len(lsq_mirror.get_lead_details(db, 2, "2026-12-04", "2026-12-04", include_meta=True)), 2)

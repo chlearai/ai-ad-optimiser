@@ -103,10 +103,10 @@ def shared_paid_campaign_course(campaign: str, is_dsi: bool) -> Optional[str]:
     return course or "Unmapped"
 
 
-def _report_lead_course(lead: LeadSquaredLead, is_dsi: bool) -> Optional[str]:
+def _report_lead_course(lead: LeadSquaredLead, is_dsi: bool, include_meta=False) -> Optional[str]:
     tag = shared_paid_source(lead.source, lead.student_source)
     if tag == "CHL-META":
-        return None
+        return shared_paid_campaign_course(lead.source_campaign, is_dsi) if include_meta and not is_dsi else None
     if tag == "CHL-GGL":
         return shared_paid_campaign_course(lead.source_campaign, is_dsi)
     return lead.course or ""
@@ -793,6 +793,8 @@ def get_lead_details(
     account_id: int,
     start_date: str,
     end_date: str,
+    *,
+    include_meta: bool = False,
 ) -> List[Dict[str, Any]]:
     """Return lead details from the local mirror for stage/status pivot tables."""
     rows = (
@@ -807,7 +809,7 @@ def get_lead_details(
 
     details = []
     for r in rows:
-        course = _report_lead_course(r, is_dsi=(account_id == 2))
+        course = _report_lead_course(r, is_dsi=(account_id == 2), include_meta=include_meta)
         if course is None:
             continue
         details.append({

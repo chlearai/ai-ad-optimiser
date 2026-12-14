@@ -27,15 +27,15 @@ test('both Course Performance tables put CPL before all spend columns', () => {
         't1RangeLabel', 'formatHeaderDate', html.slice(first, last) + '\nreturn buildDSUReport;');
     const range = { preset: 'yesterday', start: '2026-12-03', end: '2026-12-03' };
     const render = create(() => element, String, () => '', { ...range }, { ...range }, String, String);
-    const section = { rows: [{ course: 'B.Com', leads: 2, cpl: 57, spend: 114 }],
-        total: { leads: 2, cpl: 57, spend: 114 } };
+    const total = { google_leads: 2, meta_leads: 1, leads: 3, cpl: 50, google_spend: 114, meta_spend: 36, spend: 150 };
+    const section = { rows: [{ course: 'B.Com', ...total }], total };
     render({ daily: section, cumulative: section });
 
     const tables = [...element.innerHTML.matchAll(/<table\b[\s\S]*?<\/table>/g)];
     assert.equal(tables.length, 2);
     for (const [table] of tables) {
         assert.match(table, />CPL<.*>Google Spend<.*>Meta Spend<.*>Total Spend/s);
-        assert.deepEqual(reportRows(table)[0], ['B.Com', '2', '₹57', '₹114', '—', '₹114']);
+        assert.deepEqual(reportRows(table)[0], ['B.Com', '2', '1', '3', '₹50', '₹114', '₹36', '₹150']);
     }
 });
 
@@ -85,5 +85,5 @@ test('monthly summary shows the same spend under Google Spend and the deficit un
     const [month, grandTotal] = reportRows(element.innerHTML);
     assert.deepEqual(month, ['02-Dec-2026', '₹0', '₹0', '-', '-', '₹114', '₹0', '₹114', '₹-114', '']);
     assert.deepEqual(grandTotal, ['GRAND TOTAL', '₹0', '₹0', '', '', '₹114', '₹0', '₹114', '₹-114', '']);
-    assert.match(element.innerHTML, /Google spend for 2 Dec 2026/);
+    assert.match(element.innerHTML, /Spend for 2 Dec 2026/);
 });

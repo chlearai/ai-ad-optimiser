@@ -1,13 +1,13 @@
 from datetime import date
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from backend.db.models import DsuBudgetEntry, DsuMonthlySpendFixed
-from backend.services import dsu_data
+from backend.services import dsu_data, dsu_meta
 
 
 def google_row(campaign_id, day, cost_micros, name=""):
@@ -19,7 +19,60 @@ def google_row(campaign_id, day, cost_micros, name=""):
 
 
 class DsuSeasonReportTests(TestCase):
-    def test_submitted_applications_count_only_google_while_meta_is_pending(self):
+    def setUp(self):
+        self.enterContext(patch.object(dsu_data, "_fetch_dsu_meta", return_value=([], {}, None)))
+
+    def test_meta_spend_uses_campaign_id_and_ignores_other_brands(self):
+        account = Mock()
+        account.api_get.return_value = {"currency": "INR"}
+        account.get_campaigns.return_value = [
+            {"id": "1", "name": "CHLEAR_DSU_BTech_Bangalore_Meta_Leads", "status": "ACTIVE"},
+            {"id": "2", "name": "CHLEAR_DSU_BCA_Meta", "status": "PAUSED"},
+            {"id": "3", "name": "CHLEAR_DSI_BBA_Meta", "status": "ACTIVE"},
+        ]
+        account.get_insights.return_value = [
+            {"campaign_id": "1", "campaign_name": "Former name", "date_start": "2026-12-10", "spend": "42.25"},
+            {"campaign_id": "3", "campaign_name": "CHLEAR_DSI_BBA_Meta", "date_start": "2026-12-10", "spend": "99"},
+            {"campaign_id": "4", "campaign_name": "CHLEAR_DSU_General", "date_start": "2026-12-10", "spend": "16"},
+        ]
+        with patch("facebook_business.adobjects.adaccount.AdAccount", return_value=account):
+            rows, statuses, error = dsu_meta._read("act_1", "fixture", "2026-12-09", "2026-12-11", 0)
+        self.assertEqual(rows, [("2026-12-10", "B.Tech", 42.25), ("2026-12-10", "Unmapped", 16)])
+        self.assertEqual(statuses, {"B.Tech": "Live", "BCA": "Paused"})
+        self.assertIsNone(error)
+
+    def test_meta_spend_and_attribution_reconcile_across_four_reports(self):
+        start, end = "2026-12-02", "2026-12-11"
+        google = [(end, "B.Tech", 118)]
+        meta = ([(end, "B.Tech", 42)], {"B.Tech": "Live"}, None)
+        leads = [
+            {"course": "B.Tech", "source": "CHL-GGL", "application_status": "Application Submitted"},
+            {"course": "B.Tech", "student_source": "CHL-Meta", "application_status": "Application Fee Paid"},
+        ]
+        with (
+            patch.object(dsu_data, "_fetch_dsu_meta", return_value=meta),
+            patch.object(dsu_data, "_fetch_dsu_season_daily_spend", return_value=google),
+            patch.object(dsu_data, "_fetch_lsq_leads", return_value={"B.Tech": 1}),
+            patch.object(dsu_data, "_fetch_lsq_lead_details", return_value=leads),
+            patch.object(dsu_data, "_fetch_google_ads_campaign_status", return_value={}),
+            patch.object(dsu_data, "dsu_season_spend_end", return_value=end),
+        ):
+            course, = dsu_data.fetch_dsu_daily_range(start, end)
+            apps = dsu_data.fetch_dsu_application_mis(start, end)["grand_total"]
+            budget = dsu_data.fetch_dsu_budget_mis(start, end)
+            month = dsu_data.fetch_dsu_monthly_summary()["grand_total"]
+
+        self.assertEqual((course["google_leads"], course["meta_leads"], course["leads"]), (1, 1, 2))
+        self.assertEqual(course["cpl"], 80)
+        self.assertEqual((apps["google_submitted"], apps["meta_submitted"], apps["submitted"]), (1, 1, 2))
+        self.assertEqual(apps["cpa"], 80)
+        self.assertEqual(budget["campus4_rows"][0]["meta_status"], "Live")
+        for row in (course, apps, budget["grand_total"], month):
+            self.assertEqual((row["google_spend"], row["meta_spend"]), (118, 42))
+        self.assertEqual(month["total_spend"], 160)
+        self.assertEqual(budget["grand_total"]["remaining"], -160)
+
+    def test_submitted_applications_use_supported_paid_sources_and_statuses(self):
         def lead(source, student_source="", status="application submitted"):
             return {"source": source, "student_source": student_source,
                     "application_status": status, "course": "BBA"}
@@ -35,7 +88,7 @@ class DsuSeasonReportTests(TestCase):
         bba = next(row for row in report["campus3_rows"] if row["course"] == "BBA")
         for row in (bba, report["campus3_total"], report["grand_total"]):
             self.assertEqual(row["google_submitted"], 2)
-            self.assertIsNone(row["meta_submitted"])
+            self.assertEqual(row["meta_submitted"], 0)
             self.assertEqual(row["submitted"], 2)
             self.assertEqual(row["cpa"], 57)
 

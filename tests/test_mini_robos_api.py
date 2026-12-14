@@ -149,7 +149,7 @@ class MiniRobosApiTests(unittest.TestCase):
             version = db.query(self.Version).filter_by(agent_id=agent.id).one()
             self.assertEqual(version.status, "published")
             self.assertIn("CHL-GGL", version.prompt)
-            self.assertIn("Keep Meta reporting pending", version.prompt)
+            self.assertIn("Report CHL-Meta leads and applications separately", version.prompt)
 
         path = ROOT + "/agents/dsu-reports/generate-reports"
         self.assertEqual(self.client.post(path, headers=self.auth("outside")).status_code, 404)
@@ -170,7 +170,7 @@ class MiniRobosApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         workbook = load_workbook(BytesIO(response.content), read_only=True)
         self.assertEqual(workbook.sheetnames, ["Course Performance", "Applications", "Budget", "Monthly Summary"])
-        self.assertTrue(any(row[:6] == ("BCA", 1, 118, 118, None, 118)
+        self.assertTrue(any(row[:8] == ("BCA", 1, 0, 1, 118, 118, None, 118)
                             for row in workbook["Course Performance"].values))
         self.assertEqual([cell.data_type for row in workbook["Monthly Summary"] for cell in row
                           if cell.value == "=1+1"], ["s"])

@@ -12,6 +12,7 @@ from typing import Dict, Any, List, Optional
 
 from backend.services.crypto import decrypt
 from backend.db.database import get_raw_connection
+from backend.services.dsu_meta import fetch as _fetch_dsu_meta
 
 logger = logging.getLogger("AdOptima")
 
@@ -571,7 +572,7 @@ def fetch_dsu_daily_range(start_date: str, end_date: str) -> List[Dict[str, Any]
 # Table 3: Lead Attribution Pivot (Student Source × Student Stage)
 # ============================================================================
 
-def _fetch_lsq_lead_details(start_date: str, end_date: str, account_id: int = 1) -> List[Dict[str, Any]]:
+def _fetch_lsq_lead_details(start_date: str, end_date: str, account_id: int = 1, *, include_meta=False) -> List[Dict[str, Any]]:
     """Fetch full lead details from the local LeadSquared mirror.
 
     Tables 3, 4, 6 need stage and application_status. The mirror stores these,
@@ -586,21 +587,21 @@ def _fetch_lsq_lead_details(start_date: str, end_date: str, account_id: int = 1)
         existing = db.query(LeadSquaredLead).filter(LeadSquaredLead.account_id == account_id).first()
         if not existing:
             logger.warning(f"LSQ mirror empty for account {account_id}, falling back to direct API for lead details")
-            return _fetch_lsq_lead_details_direct(start_date, end_date, account_id)
+            return _fetch_lsq_lead_details_direct(start_date, end_date, account_id, include_meta=include_meta)
 
         _ensure_mirror_fresh(db, account_id, end_date)
 
-        leads = get_lead_details(db, account_id, start_date, end_date)
+        leads = get_lead_details(db, account_id, start_date, end_date, include_meta=include_meta)
         logger.info(f"LSQ mirror detail query for account {account_id} {start_date}-{end_date}: {len(leads)} leads")
         return leads
     except Exception as e:
         logger.exception(f"LSQ mirror detail query failed for account {account_id}: {e}")
-        return _fetch_lsq_lead_details_direct(start_date, end_date, account_id)
+        return _fetch_lsq_lead_details_direct(start_date, end_date, account_id, include_meta=include_meta)
     finally:
         db.close()
 
 
-def _fetch_lsq_lead_details_direct(start_date: str, end_date: str, account_id: int = 1) -> List[Dict[str, Any]]:
+def _fetch_lsq_lead_details_direct(start_date: str, end_date: str, account_id: int = 1, *, include_meta=False) -> List[Dict[str, Any]]:
     """Direct API fallback for lead details (cold-start / mirror rebuild)."""
     from backend.services.lsq_mirror import _parse_lsq_date, shared_paid_campaign_course, shared_paid_source
     import requests
@@ -710,7 +711,7 @@ def _fetch_lsq_lead_details_direct(start_date: str, end_date: str, account_id: i
             student_source = (props.get("mx_Student_Source") or "")
             tag = shared_paid_source(source, student_source)
             created_day = _parse_lsq_date(created) if tag else created[:10]
-            if not (start_date <= created_day <= end_date) or tag == "CHL-META":
+            if not (start_date <= created_day <= end_date) or (tag == "CHL-META" and not include_meta):
                 continue
 
             source_campaign = props.get("SourceCampaign")
@@ -831,11 +832,12 @@ def fetch_dsu_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
     """Report LeadSquared submissions and Google Ads spend by campus and program."""
     if end_date >= DSU_SEASON_START:
         start_date = max(start_date, DSU_SEASON_START)
-    leads = _fetch_lsq_lead_details(start_date, end_date, account_id=1)
+    leads = _fetch_lsq_lead_details(start_date, end_date, account_id=1, include_meta=True)
 
     from backend.services.lsq_mirror import shared_paid_source
 
     submitted_counts = defaultdict(int)
+    meta_submitted_counts = defaultdict(int)
     for lead in leads:
         status_lower = (lead["application_status"] or "").lower().strip()
         sources = [(lead.get(field) or "").strip().upper() for field in ("source", "student_source")]
@@ -844,12 +846,15 @@ def fetch_dsu_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
             source.startswith(("GGL-", "GGL_")) or source in {"GGL", "GOOGLE", "GOOGLE ADS"}
             for source in sources
         )
-        if status_lower not in APPLICATION_SUBMITTED_STATUSES or not google_attributed or EXCLUDED_SOURCES.intersection(sources):
+        if status_lower not in APPLICATION_SUBMITTED_STATUSES or EXCLUDED_SOURCES.intersection(sources):
             continue
         course = lead["course"]
         if course in ("Direct Traffic", "GGL-DSAT"):
             course = "B.Tech"
-        submitted_counts[course] += 1
+        if tag == "CHL-META":
+            meta_submitted_counts[course] += 1
+        elif google_attributed:
+            submitted_counts[course] += 1
 
     if end_date >= DSU_SEASON_START:
         spend_data = _fetch_dsu_season_spend_by_course(start_date, end_date)
@@ -857,19 +862,25 @@ def fetch_dsu_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
         cumulative_rows = fetch_dsu_cumulative_range(start_date, end_date)
         spend_data = {row["course"]: row["spend"] for row in cumulative_rows}
 
+    meta_spend, _, meta_error = _dsu_meta_by_course(start_date, end_date)
+
     def build_rows(course_list):
         rows = []
         for c in course_list:
             google_submitted = submitted_counts.get(c["key"], 0)
-            meta_submitted = None
-            submitted = google_submitted + (meta_submitted or 0)
-            spend = spend_data.get(c["key"], 0)
+            meta_submitted = meta_submitted_counts.get(c["key"], 0)
+            submitted = google_submitted + meta_submitted
+            google_amount = spend_data.get(c["key"], 0)
+            meta_amount = meta_spend.get(c["key"], 0)
+            spend = google_amount + meta_amount
             cpa = round(spend / submitted) if submitted > 0 else 0
             rows.append({
                 "course": c["display"],
                 "submitted": submitted,
                 "google_submitted": google_submitted,
                 "meta_submitted": meta_submitted,
+                "google_spend": google_amount,
+                "meta_spend": None if meta_error else meta_amount,
                 "spend": spend,
                 "cpa": cpa,
                 "target": c["target"],
@@ -885,7 +896,9 @@ def fetch_dsu_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
             "course": "Total",
             "submitted": total_submitted,
             "google_submitted": sum(r["google_submitted"] for r in rows),
-            "meta_submitted": None,
+            "meta_submitted": sum(r["meta_submitted"] for r in rows),
+            "google_spend": round(sum(r["google_spend"] for r in rows)),
+            "meta_spend": None if meta_error else round(sum(r["meta_spend"] for r in rows)),
             "spend": round(total_spend),
             "cpa": total_cpa,
             "target": total_target,
@@ -893,9 +906,7 @@ def fetch_dsu_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
 
     campus4_rows = build_rows(CAMPUS4_COURSES)
     campus3_rows = build_rows(CAMPUS3_COURSES)
-    unassigned = _dsu_programs_without_campus(spend_data)
-    if submitted_counts.get("Unmapped") and "Unmapped" not in spend_data:
-        unassigned.append({"key": "Unmapped", "display": "Unmapped", "target": 0})
+    unassigned = _dsu_programs_without_campus({**submitted_counts, **meta_submitted_counts, **spend_data, **meta_spend})
     other_rows = build_rows(unassigned)
     campus4_total = build_total(campus4_rows)
     campus3_total = build_total(campus3_rows)
@@ -904,10 +915,14 @@ def fetch_dsu_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
     grand_total["course"] = "GRAND TOTAL"
     for row in campus4_rows + campus3_rows + other_rows:
         row["spend"] = round(row["spend"])
+        row["google_spend"] = round(row["google_spend"])
+        if row["meta_spend"] is not None:
+            row["meta_spend"] = round(row["meta_spend"])
 
     return {
         "spend_start": start_date,
         "spend_end": end_date,
+        "meta_error": meta_error,
         "other_rows": other_rows,
         "campus4_rows": campus4_rows,
         "campus3_rows": campus3_rows,
@@ -924,6 +939,7 @@ def fetch_dsu_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
 def fetch_dsu_budget_mis(start_date: str, end_date: str, db_session=None) -> Dict[str, Any]:
     """Report current-season Google spend and receipts by campus and program."""
     spend_data = _fetch_dsu_season_spend_by_course(start_date, end_date)
+    meta_spend, meta_status, meta_error = _dsu_meta_by_course(start_date, end_date)
 
     live_status_by_course = _fetch_google_ads_campaign_status()
     budget_by_campus = defaultdict(float)
@@ -932,56 +948,50 @@ def fetch_dsu_budget_mis(start_date: str, end_date: str, db_session=None) -> Dic
     campus4_budget = budget_by_campus["Campus 4"]
     campus3_budget = budget_by_campus["Campus 3"]
 
-    def get_spend(key):
-        return round(spend_data.get(key, 0))
-
     campus4_courses = CAMPUS4_COURSES
     campus3_courses = CAMPUS3_COURSES
 
     def build_rows(course_list):
         rows = []
         for c in course_list:
-            spend = get_spend(c["key"])
+            google_amount = spend_data.get(c["key"], 0)
+            meta_amount = meta_spend.get(c["key"], 0)
             status = live_status_by_course.get(c["key"], "—") if live_status_by_course is not None else "Unknown"
             rows.append({
                 "course": c["display"],
                 "status": status,
-                "spend": spend,
+                "meta_status": meta_status.get(c["key"], "—"),
+                "google_spend": round(google_amount),
+                "meta_spend": None if meta_error else round(meta_amount),
+                "spend": round(google_amount + meta_amount),
             })
         return rows
 
     campus4_rows = build_rows(campus4_courses)
     campus3_rows = build_rows(campus3_courses)
 
-    campus4_spend = sum(spend_data.get(c["key"], 0) for c in campus4_courses)
-    campus3_spend = sum(spend_data.get(c["key"], 0) for c in campus3_courses)
-    other_rows = build_rows(_dsu_programs_without_campus(spend_data))
-    total_spend = round(sum(spend_data.values()))
+    other_rows = build_rows(_dsu_programs_without_campus({**spend_data, **meta_spend, **meta_status}))
+
+    def build_total(name, budget, keys):
+        google_amount = sum(spend_data.get(key, 0) for key in keys)
+        meta_amount = sum(meta_spend.get(key, 0) for key in keys)
+        spend = google_amount + meta_amount
+        return {
+            "course": name, "budget": round(budget), "spend": round(spend),
+            "google_spend": round(google_amount), "meta_spend": None if meta_error else round(meta_amount),
+            "remaining": round(budget - spend),
+        }
 
     return {
         "other_rows": other_rows,
         "spend_start": max(start_date, DSU_SEASON_START),
         "spend_end": end_date,
+        "meta_error": meta_error,
         "campus4_rows": campus4_rows,
         "campus3_rows": campus3_rows,
-        "campus4_total": {
-            "course": "Total",
-            "budget": round(campus4_budget),
-            "spend": round(campus4_spend),
-            "remaining": round(campus4_budget) - round(campus4_spend),
-        },
-        "campus3_total": {
-            "course": "Total",
-            "budget": round(campus3_budget),
-            "spend": round(campus3_spend),
-            "remaining": round(campus3_budget) - round(campus3_spend),
-        },
-        "grand_total": {
-            "course": "GRAND TOTAL",
-            "budget": round(campus4_budget + campus3_budget),
-            "spend": total_spend,
-            "remaining": round(campus4_budget + campus3_budget) - total_spend,
-        },
+        "campus4_total": build_total("Total", campus4_budget, [c["key"] for c in campus4_courses]),
+        "campus3_total": build_total("Total", campus3_budget, [c["key"] for c in campus3_courses]),
+        "grand_total": build_total("GRAND TOTAL", campus4_budget + campus3_budget, spend_data.keys() | meta_spend.keys()),
     }
 
 
@@ -1063,16 +1073,35 @@ def _fetch_dsu_season_performance(start_date: str, end_date: str) -> List[Dict[s
     start_date = max(start_date, DSU_SEASON_START)
     spend = _fetch_dsu_season_spend_by_course(start_date, end_date)
     leads = _fetch_lsq_leads(start_date, end_date, account_id=1)
+    meta_spend, _, meta_error = _dsu_meta_by_course(start_date, end_date)
+    meta_leads = defaultdict(int)
+    from backend.services.lsq_mirror import shared_paid_source
+    for lead in _fetch_lsq_lead_details(start_date, end_date, include_meta=True):
+        if shared_paid_source(lead.get("source"), lead.get("student_source")) == "CHL-META":
+            meta_leads[lead["course"]] += 1
     rows = []
-    for course in spend.keys() | leads.keys():
-        amount = spend.get(course, 0)
-        count = leads.get(course, 0)
+    for course in spend.keys() | leads.keys() | meta_spend.keys() | meta_leads.keys():
+        google_amount = spend.get(course, 0)
+        meta_amount = meta_spend.get(course, 0)
+        amount = google_amount + meta_amount
+        count = leads.get(course, 0) + meta_leads.get(course, 0)
         if amount or count:
             rows.append({
                 "course": course, "leads": count, "spend": amount,
+                "google_leads": leads.get(course, 0), "meta_leads": meta_leads.get(course, 0),
+                "google_spend": google_amount, "meta_spend": None if meta_error else meta_amount,
+                "meta_error": meta_error,
                 "cpl": round(amount / count) if count else None,
             })
     return sorted(rows, key=lambda row: (-row["spend"], row["course"]))
+
+
+def _dsu_meta_by_course(start_date, end_date):
+    rows, statuses, error = _fetch_dsu_meta(max(start_date, DSU_SEASON_START), end_date)
+    spend = defaultdict(float)
+    for _, course, amount in rows:
+        spend[course] += amount
+    return spend, statuses, error
 
 
 def _dsu_programs_without_campus(spend_data: Dict[str, float]) -> List[Dict[str, Any]]:
@@ -1142,6 +1171,10 @@ def fetch_dsu_monthly_summary(db_session=None) -> Dict[str, Any]:
         google_spend_map[_normalize_month_key(DSU_SEASON_START)] = 0.0
     for day, _, spend in _fetch_dsu_season_daily_spend(DSU_SEASON_START, end_date):
         google_spend_map[_normalize_month_key(day)] += spend
+    meta_rows, _, meta_error = _fetch_dsu_meta(DSU_SEASON_START, end_date)
+    meta_spend_map = defaultdict(float)
+    for day, _, spend in meta_rows:
+        meta_spend_map[_normalize_month_key(day)] += spend
 
     budget_entries = [
         {
@@ -1155,7 +1188,7 @@ def fetch_dsu_monthly_summary(db_session=None) -> Dict[str, Any]:
     ]
 
     # Step 3: Collect all month keys
-    all_month_keys = set(google_spend_map.keys())
+    all_month_keys = google_spend_map.keys() | meta_spend_map.keys()
     for entry in budget_entries:
         mk = _normalize_month_key(entry["date"])
         if mk:
@@ -1184,15 +1217,15 @@ def fetch_dsu_monthly_summary(db_session=None) -> Dict[str, Any]:
             if _normalize_month_key(e["date"]) == mk
         )
         google_spend = google_spend_map.get(mk, 0.0)
-        meta_spend = 0.0
+        meta_spend = meta_spend_map.get(mk, 0.0)
         total_spend = round(google_spend + meta_spend)
-        available_balance = round(received_monthly) - total_spend
+        available_balance = round(received_monthly - google_spend - meta_spend)
 
         monthly_summaries[mk] = {
             "month_key": mk,
             "received_monthly": round(received_monthly),
             "google_spend": round(google_spend),
-            "meta_spend": round(meta_spend),
+            "meta_spend": None if meta_error else round(meta_spend),
             "total_spend": total_spend,
             "available_balance": available_balance,
         }
@@ -1238,18 +1271,19 @@ def fetch_dsu_monthly_summary(db_session=None) -> Dict[str, Any]:
 
     grand_total_amount = sum(e["amount"] for e in budget_entries)
     grand_total_google = sum(google_spend_map.values())
-    grand_total_meta = sum(s["meta_spend"] for s in monthly_summaries.values())
+    grand_total_meta = sum(meta_spend_map.values())
     grand_total_total_spend = grand_total_google + grand_total_meta
-    grand_total_balance = round(grand_total_amount) - round(grand_total_total_spend)
+    grand_total_balance = round(grand_total_amount - grand_total_total_spend)
 
     return {
         "spend_start": DSU_SEASON_START,
         "spend_end": end_date,
+        "meta_error": meta_error,
         "rows": table7_rows,
         "grand_total": {
             "amount": round(grand_total_amount),
             "google_spend": round(grand_total_google),
-            "meta_spend": round(grand_total_meta),
+            "meta_spend": None if meta_error else round(grand_total_meta),
             "total_spend": round(grand_total_total_spend),
             "available_balance": round(grand_total_balance),
         },

@@ -4,7 +4,7 @@ from io import BytesIO
 
 SLUG = "dsu-reports"
 
-PROMPT = """You are the DSU reporting agent for InsightDesk. Generate the four DSU reports below using DSU’s Google Ads, LeadSquared, and budget receipt data.
+PROMPT = """You are the DSU reporting agent for InsightDesk. Generate the four DSU reports below using DSU’s Google Ads, Meta Ads, LeadSquared, and budget receipt data.
 
 Reporting dates
 - Use India Standard Time (IST).
@@ -16,25 +16,24 @@ Lead and application attribution
 - In LeadSquared, CHL-GGL means Google Ads and CHL-Meta means Meta Ads. Check Source and Student Source.
 - For these shared tags, use Source Campaign to identify the course. Exclude campaigns explicitly belonging to DSI. If the course cannot be resolved, show Unmapped and retain the lead in the DSU total.
 - Continue supporting the existing DSU source tags and course mappings.
-- Recognise CHL-Meta, but exclude it from Google counts. Keep Meta reporting pending until the ads go live and the integration is enabled.
+- Report CHL-Meta leads and applications separately from Google using LeadSquared.
 
 Spend and totals
-- Use one set of DSU Google Ads spend figures across all four reports. Apply 18% GST to current-season Google Ads spend once.
+- Reconcile spend from each channel across the four reports. Apply 18% GST to current-season Google Ads spend once. Use Meta Ads Manager spend before additional GST.
 - Calculate totals from the underlying amounts before rounding to whole rupees. Check that Google Spend agrees across reports using the same dates.
 - Distinguish a genuine zero from unavailable data. Flag missing data and reconciliation differences.
 
 1. Course Performance
    Show Daily Performance and Cumulative Performance by course.
-   Columns: Course, Leads, CPL, Google Spend, Meta Spend, Total Spend.
+   Columns: Course, Google Leads, Meta Leads, Total Leads, CPL, Google Spend, Meta Spend, Total Spend.
    CPL = total spend divided by reported leads. Show a dash if there are zero leads.
    Keep CPL before Spend in both tables and their PDF exports.
 
 2. Applications by Campus/Program
    Columns: Course, Submitted Appls., Google Appls., Meta Appls., CPA,
    Google Spend, Meta Spend, Total Spend, Planning Target.
-   Submitted Appls. = Google Appls. + Meta Appls. While Meta is pending,
-   show a dash in Meta Appls. and use the Google count as the submitted total.
-   Count Google-attributed records at Application Submitted, Application Fee Paid,
+   Submitted Appls. = Google Appls. + Meta Appls.
+   Count records attributed to either channel at Application Submitted, Application Fee Paid,
    Partially Paid, or Enrolled. CPA = total spend divided by Submitted Appls.
    Use the configured 2027–28 planning targets: 325 for Campus 4 and
    185 for Campus 3, for a total of 510.
@@ -83,19 +82,22 @@ def _campuses(report):
 
 def _performance_rows(report):
     for row in [*report["rows"], {"course": "Total", **report["total"]}]:
-        yield (row["course"], row["leads"], row["cpl"] if row["leads"] else "—",
-               row["spend"], None, row["spend"])
+        yield (row["course"], row.get("google_leads", row["leads"]), row.get("meta_leads", 0),
+               row["leads"], row["cpl"] if row["leads"] else "—",
+               row.get("google_spend", row["spend"]), row.get("meta_spend"), row["spend"])
 
 
 def _application_rows(rows):
     for row in rows:
-        yield (row["course"], row.get("submitted"), row.get("google_submitted"), "—",
-               row.get("cpa") if row.get("submitted") else "—", row["spend"], "—", row["spend"], row.get("target"))
+        yield (row["course"], row.get("submitted"), row.get("google_submitted"), row.get("meta_submitted"),
+               row.get("cpa") if row.get("submitted") else "—", row.get("google_spend", row["spend"]),
+               row.get("meta_spend"), row["spend"], row.get("target"))
 
 
 def _budget_rows(rows):
     for row in rows:
-        yield (row["course"], row.get("status"), "—", row["spend"], "—", row["spend"],
+        yield (row["course"], row.get("status"), row.get("meta_status"), row.get("google_spend", row["spend"]),
+               row.get("meta_spend"), row["spend"],
                row.get("budget"), row.get("remaining"))
 
 
@@ -104,11 +106,11 @@ def _monthly_rows(report):
         first = row.get("is_first_in_month", True)
         yield (row["date"], row.get("amount"), row.get("received_monthly") if first else None,
                row.get("invoice"), row.get("campus"), row.get("google_spend") if first else None,
-               "—" if first else None, row.get("total_spend") if first else None,
+               row.get("meta_spend") if first else None, row.get("total_spend") if first else None,
                row.get("available_balance") if first else None)
     total = report["grand_total"]
     yield ("Grand Total", total.get("amount"), total.get("amount"), None, None,
-           total["google_spend"], "—", total.get("total_spend"), total.get("available_balance"))
+           total["google_spend"], total.get("meta_spend"), total.get("total_spend"), total.get("available_balance"))
 
 
 def generate_workbook(db):
@@ -122,24 +124,34 @@ def generate_workbook(db):
     applications = dsu_data.fetch_dsu_application_mis(start, end)
     budget = dsu_data.fetch_dsu_budget_mis(start, end, db_session=db)
     monthly = dsu_data.fetch_dsu_monthly_summary(db_session=db)
-    totals = {performance["cumulative"]["total"]["spend"], applications["grand_total"]["spend"],
-              budget["grand_total"]["spend"], monthly["grand_total"]["google_spend"]}
+    summary_rows = (
+        performance["cumulative"]["total"], applications["grand_total"],
+        budget["grand_total"], monthly["grand_total"],
+    )
+    totals = {(row.get("google_spend", row.get("spend")), row.get("meta_spend")) for row in summary_rows}
+    meta_errors = dict.fromkeys(
+        report.get("meta_error") for report in
+        (performance["daily"]["total"], performance["cumulative"]["total"], applications, budget, monthly)
+        if report.get("meta_error")
+    )
 
     workbook = Workbook()
     workbook.remove(workbook.active)
-    note = "Amounts in INR. Current-season Google Spend includes 18% GST. Meta reporting pending."
+    note = "Amounts in INR. Google spend includes 18% GST. Meta spend is as reported by Ads Manager."
 
     def sheet(title):
         tab = workbook.create_sheet(title)
         _append(tab, [f"DSU | {title}"], bold=True)
         _append(tab, [f"Season period (IST): {start} through {end}"])
         _append(tab, [note])
+        for message in meta_errors:
+            _append(tab, [message], bold=True)
         if len(totals) != 1:
-            _append(tab, ["Google spend differs across the four reports for the same period. Refresh and check the source totals."], bold=True)
+            _append(tab, ["Channel spend differs across reports for the same period. Refresh and check the source totals."], bold=True)
         return tab
 
     tab = sheet("Course Performance")
-    headers = ("Course", "Leads", "CPL", "Google Spend", "Meta Spend", "Total Spend")
+    headers = ("Course", "Google Leads", "Meta Leads", "Total Leads", "CPL", "Google Spend", "Meta Spend", "Total Spend")
     _section(tab, f"Daily Performance ({end})", headers, _performance_rows(performance["daily"]))
     _section(tab, "Cumulative Performance", headers, _performance_rows(performance["cumulative"]))
 

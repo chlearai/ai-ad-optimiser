@@ -1358,22 +1358,21 @@
         const fmtMoney = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
         const fmtNum = (n) => Number(n || 0).toLocaleString('en-IN');
         const renderDSUTable = (rows, total, headerRows) => {
-            const body = rows.map(r => {
-                const leadVal = fmtNum(r.leads || 0);
+            const row = (r, css = '') => {
                 const cplVal = (r.leads || 0) ? fmtMoney(r.cpl) : '<em class="dash">—</em>';
-                const spend = fmtMoney(r.spend || 0);
-                return `<tr><td>${escapeHtml(r.course)}</td><td class="text-right num">${leadVal}</td><td class="text-right num">${cplVal}</td><td class="text-right num">${spend}</td><td class="text-right">—</td><td class="text-right num">${spend}</td></tr>`;
-            }).join('');
-            const totalCpl = total.leads ? fmtMoney(total.cpl) : '<em class="dash">—</em>';
+                const values = [fmtNum(r.google_leads ?? r.leads), fmtNum(r.meta_leads), fmtNum(r.leads), cplVal,
+                    fmtMoney(r.google_spend ?? r.spend), r.meta_spend == null ? '—' : fmtMoney(r.meta_spend), fmtMoney(r.spend)];
+                return `<tr class="${css}"><td>${escapeHtml(r.course)}</td>${values.map(value => `<td class="text-right num">${value}</td>`).join('')}</tr>`;
+            };
             return `
                 <div class="report-container" style="margin-bottom:0">
                     <div class="report-table-container">
 <table class="dsu-table">
                         <thead>${headerRows}
-                            <tr><th>Course</th><th class="text-right num">Lead</th><th class="text-right num">CPL</th><th class="text-right">Google Spend</th><th class="text-right">Meta Spend</th><th class="text-right">Total Spend ↓</th></tr>
+                            <tr><th>Course</th><th class="text-right">Google Leads</th><th class="text-right">Meta Leads</th><th class="text-right">Total Leads</th><th class="text-right num">CPL</th><th class="text-right">Google Spend</th><th class="text-right">Meta Spend</th><th class="text-right">Total Spend ↓</th></tr>
                         </thead>
-                        <tbody>${body}
-                            <tr class="dsu-total-row"><td>TOTAL</td><td class="text-right num">${fmtNum(total.leads)}</td><td class="text-right num">${totalCpl}</td><td class="text-right num">${fmtMoney(total.spend)}</td><td class="text-right">—</td><td class="text-right num">${fmtMoney(total.spend)}</td></tr>
+                        <tbody>${rows.map(r => row(r)).join('')}
+                            ${row({ ...total, course: 'TOTAL' }, 'dsu-total-row')}
                         </tbody>
                     </table>
                 
@@ -1478,13 +1477,13 @@
             ? `${formatHeaderDate(dsuT1Range.start)} — ${formatHeaderDate(dsuT1Range.end)}`
             : (dsuT1Range.preset === 'today' ? `Today: ${formatHeaderDate(dsuT1Range.start)}` : formatHeaderDate(dsuT1Range.start));
         const t1Header = `
-            <tr><th colspan="6" class="dsu-mis-row">${t1DateLabel}</th></tr>
+            <tr><th colspan="8" class="dsu-mis-row">${t1DateLabel}</th></tr>
         `;
         const t1Controls = `
             <div class="report-controls-row">${dsuT1DateSelector()}</div>
         `;
         const t2Header = `
-            <tr><th colspan="6" class="dsu-mis-row">${['custom', 'inception'].includes(dsuT2Range.preset) ? `${formatHeaderDate(dsuT2Range.start)} — ${formatHeaderDate(dsuT2Range.end)}` : formatHeaderDate(dsuT2Range.end)}</th></tr>
+            <tr><th colspan="8" class="dsu-mis-row">${['custom', 'inception'].includes(dsuT2Range.preset) ? `${formatHeaderDate(dsuT2Range.start)} — ${formatHeaderDate(dsuT2Range.end)}` : formatHeaderDate(dsuT2Range.end)}</th></tr>
         `;
         const t2Controls = `
             <div class="report-controls-row">${dsuT2DateSelector()}</div>
@@ -1496,7 +1495,7 @@
                 <div class="card-header">
                     <div class="report-title">DSU Course Performance Report</div>
                 </div>
-                <p>Meta reporting pending.</p>
+                <p>${escapeHtml(d.total.meta_error || c.total.meta_error || 'Meta spend is shown as reported by Ads Manager, before any additional GST.')}</p>
                 <div class="report-tables-flex dsu-course-tables" style="gap:16px">
                     <div class="report-container" style="padding:0;box-shadow:none;overflow:visible">
                         ${t1Controls}
@@ -1582,8 +1581,8 @@
                 <td class="text-right num">${fmtNum(r.google_submitted)}</td>
                 <td class="text-right num">${r.meta_submitted == null ? '—' : fmtNum(r.meta_submitted)}</td>
                 <td class="text-right num">${cpa}</td>
-                <td class="text-right num">${spend}</td>
-                <td class="text-right">—</td>
+                <td class="text-right num">${fmtMoney(r.google_spend ?? r.spend)}</td>
+                <td class="text-right num">${r.meta_spend == null ? '—' : fmtMoney(r.meta_spend)}</td>
                 <td class="text-right num">${spend}</td>
                 <td class="text-right num">${r.target ? fmtNum(r.target) : '—'}</td>
             </tr>`;
@@ -1600,7 +1599,7 @@
                 <div class="card-header" style="margin-bottom:0.5rem;">
                     <div class="report-title" style="font-size:0.9rem;">Applications by Campus/Program</div>
                 </div>
-                <p>Submitted Appls. = Google Appls. + Meta Appls. Meta reporting pending.</p>
+                <p>Submitted Appls. = Google Appls. + Meta Appls.</p>
                 ${dsuFinanceSpendPeriod(data)}
                 <div class="report-table-container">
                     <table class="dsu-table">
@@ -1631,7 +1630,7 @@
         });
         const start = formatDate(data.spend_start);
         const period = data.spend_start < data.spend_end ? start + ' – ' + formatDate(data.spend_end) : start;
-        return `<p>Google spend ${data.spend_end < data.spend_start ? 'starts' : 'for'} ${escapeHtml(period)}</p>`;
+        return `<p>Spend ${data.spend_end < data.spend_start ? 'starts' : 'for'} ${escapeHtml(period)}. ${escapeHtml(data.meta_error || 'Meta spend is shown as reported by Ads Manager, before any additional GST.')}</p>`;
     }
 
     function buildDSUTable5(data) {
@@ -1642,9 +1641,9 @@
             return `<tr class="${css}">
                 <td>${escapeHtml(r.course)}</td>
                 <td class="text-center ${statusClass}">${escapeHtml(r.status || '')}</td>
-                <td class="text-center">—</td>
-                <td class="text-right ${negClass(r.spend)} num">${fmtMoney(r.spend)}</td>
-                <td class="text-right">—</td>
+                <td class="text-center">${escapeHtml(r.meta_status || '—')}</td>
+                <td class="text-right num">${fmtMoney(r.google_spend ?? r.spend)}</td>
+                <td class="text-right num">${r.meta_spend == null ? '—' : fmtMoney(r.meta_spend)}</td>
                 <td class="text-right ${negClass(r.spend)} num">${fmtMoney(r.spend)}</td>
                 <td class="text-right num">${r.budget == null ? '' : fmtMoney(r.budget)}</td>
                 <td class="text-right ${negClass(r.remaining)} num">${r.remaining == null ? '' : fmtMoney(r.remaining)}</td>
@@ -1663,7 +1662,6 @@
                     <div class="report-title" style="font-size:0.9rem;">Budget by Campus/Program</div>
                 </div>
                 ${dsuFinanceSpendPeriod(data)}
-                <p>Meta reporting pending.</p>
                 <div class="report-table-container">
                     <table class="dsu-table">
                         <thead><tr>
@@ -1749,7 +1747,7 @@
                         ${fmtMoney(r.google_spend)}
                     </td>
                     <td class="text-right" ${monthCellAttrs}>
-                        ${fmtMoney(r.meta_spend)}
+                        ${r.meta_spend == null ? '—' : fmtMoney(r.meta_spend)}
                     </td>
                     <td class="text-right" ${monthCellAttrs}>
                         ${fmtMoney(r.total_spend)}
@@ -1849,7 +1847,7 @@
                             <td></td>
                             <td></td>
                             <td class="text-right num">${fmtMoney(gt.google_spend)}</td>
-                            <td class="text-right num">${fmtMoney(gt.meta_spend)}</td>
+                            <td class="text-right num">${gt.meta_spend == null ? '—' : fmtMoney(gt.meta_spend)}</td>
                             <td class="text-right num">${fmtMoney(gt.total_spend)}</td>
                             <td class="text-right ${negClass(gt.available_balance)} num">${fmtMoney(gt.available_balance)}</td>
                             <td></td>

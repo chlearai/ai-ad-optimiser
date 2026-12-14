@@ -101,42 +101,39 @@ def dsu_performance(
         cumulative_raw = fetch_dsu_cumulative_range(t2_start_date, t2_end_date)
     except DsuSeasonSpendUnavailable as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    daily = [
-        {
-            "course": r["course"],
-            "leads": r["leads"],
-            "cpl": r["cpl"],
-            "spend": round(r["spend"]),
-            "has_gst": t1_end_date >= DSU_GST_TRANSITION,
+    def display_row(row):
+        meta_spend = row.get("meta_spend")
+        return {
+            **row,
+            "google_leads": row.get("google_leads", row["leads"]),
+            "meta_leads": row.get("meta_leads", 0),
+            "google_spend": round(row.get("google_spend", row["spend"])),
+            "meta_spend": None if meta_spend is None else round(meta_spend),
+            "spend": round(row["spend"]),
         }
-        for r in daily_raw
-    ]
 
-    cumulative = [
-        {
-            "course": r["course"],
-            "leads": r["leads"],
-            "cpl": r["cpl"],
-            "spend": round(r["spend"]),
-        }
-        for r in cumulative_raw
-    ]
+    daily = [dict(display_row(r), has_gst=t1_end_date >= DSU_GST_TRANSITION) for r in daily_raw]
+    cumulative = [display_row(r) for r in cumulative_raw]
 
     # Surface Google Ads spend fetch errors to the UI instead of failing silently
     from backend.services.dsu_data import _spend_error_holder
     spend_error = _spend_error_holder.get("message") if _spend_error_holder.get("message") else None
 
-    daily_total = {
-        "leads": sum(r["leads"] for r in daily),
-        "spend": round(sum(r["spend"] for r in daily_raw)),
-    }
-    daily_total["cpl"] = round(daily_total["spend"] / daily_total["leads"]) if daily_total["leads"] else 0
+    def totals(rows, end):
+        leads = sum(r["leads"] for r in rows)
+        spend = sum(r["spend"] for r in rows)
+        meta_error = next((r["meta_error"] for r in rows if r.get("meta_error")), None)
+        return {
+            "leads": leads, "spend": round(spend), "cpl": round(spend / leads) if leads else 0,
+            "google_leads": sum(r.get("google_leads", r["leads"]) for r in rows),
+            "meta_leads": sum(r.get("meta_leads", 0) for r in rows),
+            "google_spend": round(sum(r.get("google_spend", r["spend"]) for r in rows)),
+            "meta_spend": None if meta_error or end < DSU_INCEPTION else round(sum(r.get("meta_spend", 0) or 0 for r in rows)),
+            "meta_error": meta_error,
+        }
 
-    cum_total = {
-        "leads": sum(r["leads"] for r in cumulative),
-        "spend": round(sum(r["spend"] for r in cumulative_raw)),
-    }
-    cum_total["cpl"] = round(cum_total["spend"] / cum_total["leads"]) if cum_total["leads"] else 0
+    daily_total = totals(daily_raw, t1_end_date)
+    cum_total = totals(cumulative_raw, t2_end_date)
 
     # Data freshness for the lead mirror so users can see when counts were last synced.
     from backend.db.models import LeadSquaredLead
@@ -250,17 +247,15 @@ def dsu_performance_pdf(
     elements.append(Paragraph(data["gst_note"], note_style))
     elements.append(Spacer(1, 0.3 * cm))
 
-    table_data = [["Course", "Leads", "CPL", "Google Spend", "Meta Spend", "Total Spend"]]
-    for r in rows:
+    table_data = [["Course", "Google Leads", "Meta Leads", "Total Leads", "CPL", "Google Spend", "Meta Spend", "Total Spend"]]
+    for r in [*rows, {"course": "TOTAL", **total}]:
         cpl = _pdf_in(r["cpl"]) if r["leads"] else "No Leads"
-        spend = _pdf_in(r["spend"])
-        table_data.append([r["course"], _pdf_num(r["leads"]), cpl, spend, "-", spend])
-    total_cpl = _pdf_in(total["cpl"]) if total["leads"] else "No Leads"
-    spend = _pdf_in(total["spend"])
-    table_data.append(["TOTAL", _pdf_num(total["leads"]), total_cpl, spend, "-", spend])
+        meta = _pdf_in(r["meta_spend"]) if r["meta_spend"] is not None else "-"
+        table_data.append([r["course"], _pdf_num(r["google_leads"]), _pdf_num(r["meta_leads"]),
+                           _pdf_num(r["leads"]), cpl, _pdf_in(r["google_spend"]), meta, _pdf_in(r["spend"])])
 
-    elements.append(Paragraph("Meta reporting pending.", note_style))
-    t = Table(table_data, colWidths=[5.1 * cm, 1.4 * cm, 2.7 * cm, 2.9 * cm, 2.6 * cm, 2.8 * cm])
+    elements.append(Paragraph(total.get("meta_error") or "Meta spend as reported by Ads Manager, before any additional GST.", note_style))
+    t = Table(table_data, colWidths=[4.1 * cm, 2.2 * cm, 1.9 * cm, 1.9 * cm, 1.5 * cm, 2.4 * cm, 2.2 * cm, 2.2 * cm])
     t.setStyle(
         TableStyle(
             [
