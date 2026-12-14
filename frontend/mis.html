@@ -565,8 +565,8 @@
 
         .dsu-course-tables {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(min(100%, 46rem), 1fr));
-            gap: 16px;
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+            gap: 12px;
             align-items: start;
         }
         .dsu-course-panel {
@@ -574,7 +574,7 @@
             padding: 0;
         }
         .dsu-course-panel .report-controls-row {
-            padding-inline: 12px;
+            padding-inline: 8px;
         }
         .dsu-course-panel .report-table-container {
             display: block;
@@ -582,21 +582,21 @@
             border-radius: 0 0 8px 8px;
         }
         .dsu-course-panel .dsu-table {
-            min-width: 44rem;
+            min-width: 27rem;
             max-width: none;
         }
         .dsu-course-panel .dsu-table :is(th, td) {
-            padding-inline: 10px;
+            padding: 5px 8px;
             vertical-align: middle;
         }
-        .dsu-course-panel .dsu-table th {
+        .dsu-course-panel .dsu-table thead th {
             white-space: normal;
             word-break: normal;
             overflow-wrap: normal;
             hyphens: none;
         }
         .dsu-course-panel .dsu-table :is(th, td):first-child {
-            min-width: 8rem;
+            min-width: 5.5rem;
             max-width: none;
             overflow: visible;
             word-break: normal;
@@ -1420,15 +1420,19 @@
         const renderDSUTable = (rows, total, headerRows, label) => {
             const row = (r, css = '') => {
                 const cplVal = (r.leads || 0) ? fmtMoney(r.cpl) : '<em class="dash">—</em>';
-                const values = [fmtNum(r.google_leads ?? r.leads), fmtNum(r.meta_leads), fmtNum(r.leads), cplVal,
-                    fmtMoney(r.google_spend ?? r.spend), r.meta_spend == null ? '—' : fmtMoney(r.meta_spend), fmtMoney(r.spend)];
-                return `<tr class="${css}"><td>${escapeHtml(r.course)}</td>${values.map(value => `<td class="text-right num">${value}</td>`).join('')}</tr>`;
+                const lead = fmtNum(r.leads);
+                const breakdown = `Google: ${fmtNum(r.google_leads ?? r.leads)} · Meta: ${fmtNum(r.meta_leads)}`;
+                const values = [cplVal, fmtMoney(r.google_spend ?? r.spend),
+                    r.meta_spend == null ? '—' : fmtMoney(r.meta_spend), fmtMoney(r.spend)];
+                return `<tr class="${css}"><td>${escapeHtml(r.course)}</td>
+                    <td class="text-right num" title="${breakdown}" aria-label="${lead} total. ${breakdown}">${lead}</td>
+                    ${values.map(value => `<td class="text-right num">${value}</td>`).join('')}</tr>`;
             };
             return `
                 <div class="report-table-container" role="region" aria-label="${label}" tabindex="0">
                     <table class="dsu-table">
                         <thead>${headerRows}
-                            <tr><th>Course</th><th class="text-right">Google Leads</th><th class="text-right">Meta Leads</th><th class="text-right">Total Leads</th><th class="text-right num">CPL</th><th class="text-right">Google Spend</th><th class="text-right">Meta Spend</th><th class="text-right">Total Spend ↓</th></tr>
+                            <tr><th>Course</th><th class="text-right">Lead</th><th class="text-right num">CPL</th><th class="text-right">Google Spend</th><th class="text-right">Meta Spend</th><th class="text-right">Total Spend ↓</th></tr>
                         </thead>
                         <tbody>${rows.map(r => row(r)).join('')}
                             ${row({ ...total, course: 'TOTAL' }, 'dsu-total-row')}
@@ -1534,13 +1538,13 @@
             ? `${formatHeaderDate(dsuT1Range.start)} — ${formatHeaderDate(dsuT1Range.end)}`
             : (dsuT1Range.preset === 'today' ? `Today: ${formatHeaderDate(dsuT1Range.start)}` : formatHeaderDate(dsuT1Range.start));
         const t1Header = `
-            <tr><th colspan="8" class="dsu-mis-row">${t1DateLabel}</th></tr>
+            <tr><th colspan="6" class="dsu-mis-row">${t1DateLabel}</th></tr>
         `;
         const t1Controls = `
             <div class="report-controls-row">${dsuT1DateSelector()}</div>
         `;
         const t2Header = `
-            <tr><th colspan="8" class="dsu-mis-row">${['custom', 'inception'].includes(dsuT2Range.preset) ? `${formatHeaderDate(dsuT2Range.start)} — ${formatHeaderDate(dsuT2Range.end)}` : formatHeaderDate(dsuT2Range.end)}</th></tr>
+            <tr><th colspan="6" class="dsu-mis-row">${['custom', 'inception'].includes(dsuT2Range.preset) ? `${formatHeaderDate(dsuT2Range.start)} — ${formatHeaderDate(dsuT2Range.end)}` : formatHeaderDate(dsuT2Range.end)}</th></tr>
         `;
         const t2Controls = `
             <div class="report-controls-row">${dsuT2DateSelector()}</div>
@@ -1552,7 +1556,7 @@
                 <div class="card-header">
                     <div class="report-title">DSU Course Performance Report</div>
                 </div>
-                <p>${escapeHtml(d.total.meta_error || c.total.meta_error || 'Meta spend is shown as reported by Ads Manager, before any additional GST.')}</p>
+                ${d.total.meta_error || c.total.meta_error ? `<p>${escapeHtml(d.total.meta_error || c.total.meta_error)}</p>` : ''}
                 <div class="dsu-course-tables">
                     <div class="report-container dsu-course-panel">
                         ${t1Controls}
@@ -1569,7 +1573,7 @@
                 </div>
             </div>
             <div class="card" style="margin-top:16px; padding:12px; border:1px solid var(--color-accent); background:var(--color-accent-light); border-radius:var(--radius-md); font-size:12px; color:var(--color-accent-text); font-weight:500; text-align:center;">
-                <strong>Tax Disclaimer:</strong> ${data.gst_note || 'Spend values before 19-Jun-2026 are without GST. From 19-Jun-2026 onwards, platform cost is multiplied by 1.18.'} Mixed GST: Base till 18-Jun-2026 · 18% GST from 19-Jun-2026.
+                <strong>Tax Disclaimer:</strong> ${data.gst_note || 'Google spend includes 18% GST from 19 June 2026.'} Meta spend uses the Ads Manager amount before any additional GST.
             </div>
             ${data.spend_fetch_error ? `
             <div class="card" style="margin-top:12px; padding:12px; border:1px solid #d93025; background:#fce8e6; border-radius:var(--radius-md); font-size:12px; color:#d93025; font-weight:500; text-align:center;">

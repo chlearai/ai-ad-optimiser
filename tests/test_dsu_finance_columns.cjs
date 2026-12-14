@@ -35,7 +35,8 @@ test('both Course Performance tables put CPL before all spend columns', () => {
     assert.equal(tables.length, 2);
     for (const [table] of tables) {
         assert.match(table, />CPL<.*>Google Spend<.*>Meta Spend<.*>Total Spend/s);
-        assert.deepEqual(reportRows(table)[0], ['B.Com', '2', '1', '3', '₹50', '₹114', '₹36', '₹150']);
+        assert.deepEqual(reportRows(table)[0], ['B.Com', '3', '₹50', '₹114', '₹36', '₹150']);
+        assert.match(table, /title="Google: 2 · Meta: 1"/);
     }
 });
 
