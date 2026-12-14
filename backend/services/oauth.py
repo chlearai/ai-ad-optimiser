@@ -142,7 +142,7 @@ def get_meta_auth_url(account_id: int) -> str:
     params = {
         "client_id": app_id,
         "redirect_uri": redirect_uri,
-        "scope": "ads_read" if account and account.name.strip().casefold() == "mantri webcity" else "ads_read,ads_management",
+        "scope": "ads_read" if account and account.name.strip().casefold() in {"dsu", "mantri webcity"} else "ads_read,ads_management",
         "response_type": "code",
         "state": state,
     }
@@ -191,16 +191,17 @@ def extend_meta_token(short_lived_token: str, account_id: int) -> Optional[str]:
         return short_lived_token
 
 
-def build_meta_credentials(token_data: Dict[str, Any], account_id: int) -> Optional[str]:
+def build_meta_credentials(
+    token_data: Dict[str, Any], account_id: int, *, from_oauth: bool = False
+) -> Optional[str]:
     access_token = token_data.get("access_token")
     if not access_token:
         return None
-    # Webcity may reconnect reporting with its own credential even if the global
-    # system-user token is expired. Its account credential already takes priority
-    # in get_meta_access_token; leave every other client's existing behavior alone.
+    # Permit account-specific credentials for the reporting integrations.
     if os.environ.get("META_SYSTEM_USER_TOKEN"):
         account = _get_account(account_id)
-        if not account or account.name.strip().casefold() != "mantri webcity":
+        name = account.name.strip().casefold() if account else ""
+        if name != "mantri webcity" and not (name == "dsu" and from_oauth):
             return None
     long_token = extend_meta_token(access_token, account_id)
     creds = {"access_token": long_token}

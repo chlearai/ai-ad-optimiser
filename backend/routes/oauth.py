@@ -79,9 +79,14 @@ def connect_meta(account_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/meta/callback")
-def meta_callback(request: Request, code: str, state: str, error: Optional[str] = None, db: Session = Depends(get_db)):
+def meta_callback(
+    request: Request, code: Optional[str] = None, state: Optional[str] = None,
+    error: Optional[str] = None, db: Session = Depends(get_db),
+):
     if error:
-        return RedirectResponse(url=f"/?oauth_error={error}")
+        return RedirectResponse(url="/?oauth_error=meta_authorization_failed")
+    if not code:
+        return RedirectResponse(url="/?oauth_error=meta_missing_code")
     payload = parse_state(state)
     if not payload or payload.get("platform") != "meta":
         return RedirectResponse(url="/?oauth_error=invalid_state")
@@ -95,7 +100,7 @@ def meta_callback(request: Request, code: str, state: str, error: Optional[str] 
     if not token_data:
         return RedirectResponse(url="/?oauth_error=meta_token_exchange_failed")
 
-    encrypted = build_meta_credentials(token_data, account_id)
+    encrypted = build_meta_credentials(token_data, account_id, from_oauth=True)
     if not encrypted:
         return RedirectResponse(url="/?oauth_error=missing_access_token")
 
