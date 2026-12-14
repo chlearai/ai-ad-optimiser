@@ -75,7 +75,7 @@ def patch(raw, path, changes):
     return result.getvalue()
 
 
-def sync(account, today, run, days):
+def sync(account, today, run, days, overview=None):
     import os, json
     from google.auth.transport.requests import AuthorizedSession
     from google.oauth2.service_account import Credentials
@@ -102,11 +102,14 @@ def sync(account, today, run, days):
     file = get(drive)
     rows,path,changes = reconcile(values,file.content,today,days)
     updated = 0
-    if run and changes:
+    if run and (changes or overview):
         tag = file.headers.get('ETag')
         if not tag or tag.startswith('W/'):
             raise ValueError('No file version')
         output = patch(file.content,path,changes)
+        if overview:
+            from backend.services.mantri_nightly import patch_overview
+            output = patch_overview(output, overview)
         expected = reconcile(values,output,today,days)
         if expected[2] or read()!=values or get(drive).content != file.content:
             raise ValueError('Report changed')

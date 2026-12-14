@@ -35,6 +35,9 @@ def start_scheduler():
     # Daily smart keyword + search term audit at 8:00 AM IST = 2:30 AM UTC
     # DISABLED: campaign-level manual audits are now used instead. Re-enable after AI is retrained.
     # _scheduler.add_job(_run_daily_smart_audit, 'cron', hour=2, minute=30, id='daily_smart_audit', replace_existing=True)
+    _scheduler.add_job(_webcity_nightly, 'cron', hour=1, minute=0, timezone='Asia/Kolkata',
+                       id='webcity_nightly', replace_existing=True, max_instances=1,
+                       coalesce=True, misfire_grace_time=3600)
     # Daily Mantri MIS snapshot refresh at 6:30 AM IST = 1:00 AM UTC
     _scheduler.add_job(_run_daily_mantri_mis_refresh, 'cron', hour=1, minute=0, id='daily_mantri_mis_refresh', replace_existing=True)
     # Crash Club Meta leads -> Google Sheets, every 5 minutes
@@ -909,3 +912,8 @@ def _run_daily_mantri_mis_refresh():
             pass
     finally:
         db.close()
+
+
+def _webcity_nightly():
+    from backend.services.mantri_nightly import run
+    run()
