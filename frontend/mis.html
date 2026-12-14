@@ -627,10 +627,37 @@
         .dsu-finance-table .dsu-table7 :is(th, td):first-child {
             white-space: nowrap;
         }
+        #reportContent > .dsu-applications-card {
+            width: max-content;
+            padding: 8px;
+        }
+        .dsu-applications-card .card-header,
+        .dsu-applications-card .report-title {
+            margin-bottom: 4px;
+        }
+        .dsu-applications-card p {
+            margin: 0 0 3px;
+            font-size: 12px;
+        }
+        .dsu-applications-card .dsu-table {
+            width: max-content !important;
+            min-width: 0;
+        }
+        .dsu-applications-card .dsu-table :is(th, td) {
+            padding: 4px 8px;
+        }
+        .dsu-applications-card .dsu-table th {
+            white-space: nowrap;
+        }
+        .dsu-applications-card .dsu-table td:first-child {
+            min-width: 0;
+        }
         @media print {
             .dsu-course-tables { grid-template-columns: minmax(0, 1fr); }
             .dsu-course-panel .dsu-table,
             .dsu-finance-table :is(.dsu-table, .dsu-table7) { min-width: 0; }
+            .dsu-applications-card .dsu-table { width: 100% !important; }
+            .dsu-applications-card .dsu-table th { white-space: normal; }
         }
 
         /* Section / banner rows */
@@ -1656,8 +1683,8 @@
 
         $('reportContent').innerHTML = `
             ${dsuTabBar()}
-            <div class="card" style="padding:0.75rem;">
-                <div class="card-header" style="margin-bottom:0.5rem;">
+            <div class="card dsu-applications-card">
+                <div class="card-header">
                     <div class="report-title" style="font-size:0.9rem;">Applications by Campus/Program</div>
                 </div>
                 <p>Submitted Appls. = Google Appls. + Meta Appls.</p>
