@@ -354,16 +354,6 @@
             max-width: calc(50vw - 140px);
             display: inline-block;
         }
-        @media (max-width: 1240px) {
-            .report-tables-flex.dsu-course-tables {
-                flex-direction: column;
-            }
-            .report-tables-flex.dsu-course-tables > .report-container,
-            .dsu-course-tables .report-table-container {
-                width: 100%;
-                max-width: 100%;
-            }
-        }
 
         /* Status column standardized */
         .status-live { color: #059669; font-weight: 500; font-size: 12px; text-align: center; }
@@ -571,6 +561,51 @@
         .dsu-table7 th:not(.text-right):not(.text-center) {
             text-align: left;
             white-space: normal;
+        }
+
+        .dsu-course-tables {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 46rem), 1fr));
+            gap: 16px;
+            align-items: start;
+        }
+        .dsu-course-panel {
+            min-width: 0;
+            padding: 0;
+        }
+        .dsu-course-panel .report-controls-row {
+            padding-inline: 12px;
+        }
+        .dsu-course-panel .report-table-container {
+            display: block;
+            max-width: 100%;
+            border-radius: 0 0 8px 8px;
+        }
+        .dsu-course-panel .dsu-table {
+            min-width: 44rem;
+            max-width: none;
+        }
+        .dsu-course-panel .dsu-table :is(th, td) {
+            padding-inline: 10px;
+            vertical-align: middle;
+        }
+        .dsu-course-panel .dsu-table th {
+            white-space: normal;
+            word-break: normal;
+            overflow-wrap: normal;
+            hyphens: none;
+        }
+        .dsu-course-panel .dsu-table :is(th, td):first-child {
+            min-width: 8rem;
+            max-width: none;
+            overflow: visible;
+            word-break: normal;
+            overflow-wrap: normal;
+            hyphens: none;
+        }
+        @media print {
+            .dsu-course-tables { grid-template-columns: minmax(0, 1fr); }
+            .dsu-course-panel .dsu-table { min-width: 0; }
         }
 
         /* Section / banner rows */
@@ -1357,7 +1392,7 @@
     function buildDSUReport(data) {
         const fmtMoney = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
         const fmtNum = (n) => Number(n || 0).toLocaleString('en-IN');
-        const renderDSUTable = (rows, total, headerRows) => {
+        const renderDSUTable = (rows, total, headerRows, label) => {
             const row = (r, css = '') => {
                 const cplVal = (r.leads || 0) ? fmtMoney(r.cpl) : '<em class="dash">—</em>';
                 const values = [fmtNum(r.google_leads ?? r.leads), fmtNum(r.meta_leads), fmtNum(r.leads), cplVal,
@@ -1365,9 +1400,8 @@
                 return `<tr class="${css}"><td>${escapeHtml(r.course)}</td>${values.map(value => `<td class="text-right num">${value}</td>`).join('')}</tr>`;
             };
             return `
-                <div class="report-container" style="margin-bottom:0">
-                    <div class="report-table-container">
-<table class="dsu-table">
+                <div class="report-table-container" role="region" aria-label="${label}" tabindex="0">
+                    <table class="dsu-table">
                         <thead>${headerRows}
                             <tr><th>Course</th><th class="text-right">Google Leads</th><th class="text-right">Meta Leads</th><th class="text-right">Total Leads</th><th class="text-right num">CPL</th><th class="text-right">Google Spend</th><th class="text-right">Meta Spend</th><th class="text-right">Total Spend ↓</th></tr>
                         </thead>
@@ -1375,8 +1409,6 @@
                             ${row({ ...total, course: 'TOTAL' }, 'dsu-total-row')}
                         </tbody>
                     </table>
-                
-</div>
                 </div>
             `;
         };
@@ -1496,14 +1528,14 @@
                     <div class="report-title">DSU Course Performance Report</div>
                 </div>
                 <p>${escapeHtml(d.total.meta_error || c.total.meta_error || 'Meta spend is shown as reported by Ads Manager, before any additional GST.')}</p>
-                <div class="report-tables-flex dsu-course-tables" style="gap:16px">
-                    <div class="report-container" style="padding:0;box-shadow:none;overflow:visible">
+                <div class="dsu-course-tables">
+                    <div class="report-container dsu-course-panel">
                         ${t1Controls}
-                        ${renderDSUTable(d.rows, d.total, t1Header)}
+                        ${renderDSUTable(d.rows, d.total, t1Header, 'Daily Performance table')}
                     </div>
-                    <div class="report-container" style="padding:0;box-shadow:none;overflow:visible">
+                    <div class="report-container dsu-course-panel">
                         ${t2Controls}
-                        ${renderDSUTable(c.rows, c.total, t2Header)}
+                        ${renderDSUTable(c.rows, c.total, t2Header, 'Cumulative Performance table')}
                     </div>
                 </div>
                 <div style="margin-top:16px;display:flex;gap:.75rem;justify-content:flex-end">
