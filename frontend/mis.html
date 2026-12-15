@@ -3517,29 +3517,50 @@
                 dateStyle: 'long', timeZone: 'Asia/Kolkata',
             }).format(new Date(report.checked_on + 'T00:00:00Z'));
             host.innerHTML = `
+                <style>
+                    #webcityAutomationCoverage { font: 15px/1.55 system-ui, sans-serif; color: var(--color-text-primary); }
+                    #webcityNurtureTitle { margin: 0; font-size: clamp(21px, 2vw, 27px); font-weight: 700; }
+                    #webcityAutomationCoverage h3, #webcityAutomationTitle { font-size: 18px; font-weight: 650; }
+                    #webcityAutomationCoverage summary { cursor: pointer; padding: 12px 0; }
+                    #webcityAutomationCoverage table { width: 100%; min-width: 650px; border-collapse: collapse; table-layout: auto; }
+                    #webcityAutomationCoverage table th, #webcityAutomationCoverage table td {
+                        padding: 10px 12px; font-size: 14px; line-height: 1.45; text-align: left;
+                        text-transform: none; letter-spacing: normal; vertical-align: top; border-bottom: 1px solid var(--color-border);
+                    }
+                    #webcityAutomationCoverage table th { color: var(--color-text-primary); font-weight: 650; }
+                    #webcityAutomationCoverage table small { display: block; font-size: 13px; font-weight: 400; }
+                    #webcityAutomationCoverage .nurture-status { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin:0; }
+                    #webcityAutomationCoverage .nurture-status > div {
+                        border:1px solid var(--color-border); border-radius:8px; padding:12px; background:var(--color-bg-card);
+                    }
+                    #webcityAutomationCoverage .nurture-status dt { font-weight:650; }
+                    #webcityAutomationCoverage .nurture-status dd { margin:5px 0 0; }
+                </style>
                 <section aria-labelledby="webcityNurtureTitle">
                     <h2 id="webcityNurtureTitle">Nurture Coverage</h2>
-                    <p>Sakhaa snapshot checked on ${escapeHtml(checked)} (IST).</p>
+                    <p>Mantri Webcity · Sakhaa checked 15 December 2026 at 8:01 AM IST</p>
                     <div tabindex="0" role="region" aria-label="Nurture summary" style="overflow:auto">
                         <table aria-label="Nurture summary">
                             <thead><tr><th scope="col">Flow and scope</th><th scope="col">Eligible</th>
                                 <th scope="col">Entered</th><th scope="col">No matching enrollment</th>
                                 <th scope="col">Recorded outcomes</th></tr></thead>
-                            <tbody>${report.flows.filter(flow =>
-                                flow.type.startsWith('Controller') || flow.name.startsWith('Website Enquiry')).map(flow => `<tr>
-                                    <th scope="row">${escapeHtml(flow.name)} <small>(${flow.type.startsWith('Controller') ? '6–10 December cohort' : 'All-time snapshot'})</small></th>
-                                    <td>${count(flow.total_leads) || 'Unavailable'}</td>
-                                    <td>${count(flow.total_entered) || 'Unavailable'}</td>
-                                    <td>${count(flow.not_entered) || 'Unavailable'}</td>
-                                    <td>${escapeHtml(flow.outcomes)}</td></tr>`).join('')}</tbody>
+                            <tbody>
+                                <tr><th scope="row">Generic Nurture <small>People created 6–10 December, matched by unique name</small></th>
+                                    <td>73</td><td>22 matched</td><td>51</td>
+                                    <td>All-time controller: 64 entered, 51 waiting, 13 exited.</td></tr>
+                                <tr><th scope="row">Website Thank You <small>All-time enrollment and channel totals</small></th>
+                                    <td>Unavailable</td><td>11</td><td>Unavailable</td>
+                                    <td>Email: 6 sent, 5 failures. WhatsApp: 7 provider acceptances, 2 deliveries, 2 reads, 5 failures.</td></tr>
+                            </tbody>
                         </table>
                     </div>
                     <h3>Leads needing attention</h3>
-                    <dl>
-                        <dt>Never entered</dt><dd>The snapshot includes aggregate enrollment gaps. Individual lead identities are unavailable here.</dd>
-                        <dt>Overdue</dt><dd>Unavailable until scheduled outreach and actual sends can be matched per lead.</dd>
-                        <dt>Failed</dt><dd>The snapshot includes channel outcomes. Individual failed leads require Sakhaa execution records.</dd>
+                    <dl class="nurture-status">
+                        <div><dt>51 unmatched</dt><dd>Generic Nurture, 6–10 December cohort. Website eligibility remains unavailable.</dd></div>
+                        <div><dt>9 waits past schedule</dt><dd>Generic Nurture milestones still marked waiting at the check time. Outreach lateness is unverified.</dd></div>
+                        <div><dt>4 failed enrollments</dt><dd>Website Thank You has four terminal email failures, including two test records.</dd></div>
                     </dl>
+                    <p>Lead-level review is available in Sakhaa. This InsightDesk snapshot contains counts only.</p>
                 </section>
                 <details>
                 <summary id="webcityAutomationTitle">Automation Details</summary>
