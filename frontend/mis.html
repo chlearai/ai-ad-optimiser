@@ -3560,7 +3560,7 @@
                         <div><dt>9 waits past schedule</dt><dd>Generic Nurture milestones still marked waiting at the check time. Outreach lateness is unverified.</dd></div>
                         <div><dt>4 failed enrollments</dt><dd>Website Thank You has four terminal email failures, including two test records.</dd></div>
                     </dl>
-                    <p>Lead-level review is available in Sakhaa. This InsightDesk snapshot contains counts only.</p>
+                    <div id="webcityNurtureExceptions"><p role="status">Loading lead exceptions…</p></div>
                 </section>
                 <details>
                 <summary id="webcityAutomationTitle">Automation Details</summary>
@@ -3600,6 +3600,7 @@
                 downloadWebcityWorkbook(button, `/mantri-webcity/${accountId}/automation-coverage/export`,
                     `Mantri_Webcity_Automation_Coverage_${report.checked_on}.xlsx`);
             });
+            await renderWebcityNurtureExceptions(accountId, host.querySelector('#webcityNurtureExceptions'));
         } catch {
             if (!host.isConnected || selectedAccountId !== accountId) return;
             host.innerHTML = '<h2>Automation Coverage</h2><p role="status">Automation coverage could not load.</p>';
@@ -3710,6 +3711,63 @@
             nav.append(button);
         });
         select(Number(previous || 0));
+    }
+
+    async function renderWebcityNurtureExceptions(accountId, host) {
+        const path = `/mantri-webcity/${accountId}/nurture-exceptions`;
+        try {
+            const data = await api('GET', path);
+            if (!host.isConnected || selectedAccountId !== accountId) return;
+            const snapshot = data.snapshot;
+            const labels = [['never_entered', 'Never Entered'], ['overdue', 'Overdue'], ['failed', 'Failed']];
+            const rows = snapshot?.rows ?? [];
+            const date = snapshot && new Intl.DateTimeFormat('en-IN', {
+                dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata',
+            }).format(new Date(snapshot.checked_at));
+            host.innerHTML = `
+                <p>${date ? `Lead snapshot checked ${escapeHtml(date)} (IST).` : 'No named lead snapshot has been loaded.'}</p>
+                <p>Never Entered lists unmatched names for review. Overdue lists waiting milestones past their displayed time.</p>
+                ${labels.map(([key, label]) => {
+                    const group = rows.filter(row => row.category === key);
+                    return `<details><summary>${label}${snapshot ? ` (${group.length})` : ''}</summary>
+                        ${group.length ? `<div tabindex="0" role="region" aria-label="${label} leads" style="overflow:auto">
+                            <table aria-label="${label} leads">
+                                <thead><tr><th scope="col">Lead</th><th scope="col">Flow</th><th scope="col">Sakhaa evidence</th></tr></thead>
+                                <tbody>${group.map(row => `<tr><th scope="row">${escapeHtml(row.lead)}</th>
+                                    <td>${escapeHtml(row.flow)}</td><td>${escapeHtml(row.detail)}</td></tr>`).join('')}</tbody>
+                            </table></div>` : `<p>${snapshot ? 'No records in this snapshot.' : 'Lead records are unavailable.'}</p>`}
+                        </details>`;
+                }).join('')}
+                ${data.can_import ? `<form id="webcityNurtureImport">
+                    <label>Lead exception snapshot <input type="file" accept=".json,application/json" required></label>
+                    <button type="submit" class="btn btn-secondary">Load snapshot</button>
+                    <p role="status"></p>
+                </form>` : ''}`;
+            const form = host.querySelector('#webcityNurtureImport');
+            form?.addEventListener('submit', async event => {
+                event.preventDefault();
+                if (selectedAccountId !== accountId || !host.isConnected) return;
+                const file = form.querySelector('input').files[0];
+                const status = form.querySelector('[role="status"]');
+                const button = form.querySelector('button');
+                button.disabled = true;
+                try {
+                    if (!file || file.size > 1_000_000) throw new Error('Select a JSON snapshot smaller than 1 MB.');
+                    const body = JSON.parse(await file.text());
+                    if (selectedAccountId !== accountId || !host.isConnected) return;
+                    await api('PUT', path, body);
+                    await renderWebcityNurtureExceptions(accountId, host);
+                } catch (error) {
+                    status.textContent = error.message;
+                } finally {
+                    button.disabled = false;
+                }
+            });
+        } catch {
+            if (host.isConnected && selectedAccountId === accountId) {
+                host.innerHTML = '<p role="status">Named lead exceptions could not load.</p>';
+            }
+        }
     }
 
     async function renderMantriWebcityCounts(account, range = null) {

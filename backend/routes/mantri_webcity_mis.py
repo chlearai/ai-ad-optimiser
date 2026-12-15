@@ -3,9 +3,11 @@ from datetime import date, datetime, timedelta, timezone
 from collections import Counter
 import json
 from threading import Lock
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from backend.db.database import get_db
 from backend.db.models import Account, AppSetting, UserAccountAssignment
@@ -78,6 +80,52 @@ def get_automation_coverage(account_id: int, db: Session = Depends(get_db),
 
     access(account_id, db, user)
     return automation_coverage()
+
+
+class NurtureException(BaseModel):
+    category: Literal['never_entered', 'overdue', 'failed']
+    lead: str = Field(min_length=1, max_length=160)
+    flow: Literal['Generic Nurture', 'Website Thank You']
+    detail: str = Field(min_length=1, max_length=300)
+
+
+class NurtureExceptionSnapshot(BaseModel):
+    checked_at: AwareDatetime
+    rows: list[NurtureException] = Field(max_length=1500)
+
+
+@router.get('/{account_id}/nurture-exceptions')
+def get_nurture_exceptions(account_id: int, response: Response, db: Session = Depends(get_db),
+                           user=Depends(get_current_user_required)):
+    access(account_id, db, user)
+    response.headers['Cache-Control'] = 'private, no-store'
+    item = db.query(AppSetting).filter_by(key=f'mantri-webcity:{account_id}:nurture-exceptions').first()
+    return {
+        'snapshot': NurtureExceptionSnapshot.model_validate_json(item.value) if item else None,
+        'can_import': user.role in ('admin', 'superadmin'),
+    }
+
+
+@router.put('/{account_id}/nurture-exceptions')
+def save_nurture_exceptions(account_id: int, body: NurtureExceptionSnapshot,
+                            db: Session = Depends(get_db), user=Depends(get_current_user_required)):
+    access(account_id, db, user, edit=True)
+    if body.checked_at > datetime.now(timezone.utc):
+        raise HTTPException(422, 'Check time cannot be in the future.')
+    key = f'mantri-webcity:{account_id}:nurture-exceptions'
+    item = db.query(AppSetting).filter_by(key=key).with_for_update().first()
+    if item and NurtureExceptionSnapshot.model_validate_json(item.value).checked_at > body.checked_at:
+        raise HTTPException(409, 'A newer snapshot is already saved.')
+    if item is None:
+        item = AppSetting(key=key)
+        db.add(item)
+    item.value = body.model_dump_json()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, 'Another snapshot was saved at the same time. Reload and retry.') from None
+    return {'saved': True}
 
 
 @router.get('/{account_id}/automation-coverage/export')
