@@ -563,10 +563,17 @@
             white-space: normal;
         }
 
+        .dsu-performance-card {
+            max-width: 88rem;
+            padding: 8px;
+        }
+        .dsu-performance-card .card-header {
+            margin-bottom: 6px;
+        }
         .dsu-course-tables {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
-            gap: 12px;
+            gap: 8px;
             align-items: start;
         }
         .dsu-course-panel {
@@ -574,7 +581,16 @@
             padding: 0;
         }
         .dsu-course-panel .report-controls-row {
-            padding-inline: 8px;
+            padding: 3px 5px;
+            margin: 0;
+        }
+        .dsu-course-panel .dsu-radio-bar {
+            margin: 0;
+            gap: 6px;
+        }
+        .dsu-course-panel .dsu-table .text-center {
+            text-align: center !important;
+            font-variant-numeric: tabular-nums;
         }
         .dsu-course-panel .report-table-container {
             display: block;
@@ -586,7 +602,7 @@
             max-width: none;
         }
         .dsu-course-panel .dsu-table :is(th, td) {
-            padding: 5px 4px;
+            padding: 3px 4px;
             vertical-align: middle;
         }
         .dsu-course-panel .dsu-table thead th {
@@ -598,7 +614,7 @@
             hyphens: none;
         }
         .dsu-course-panel .dsu-table :is(th, td):first-child {
-            min-width: 5.5rem;
+            min-width: 4rem;
             max-width: none;
             overflow: visible;
             word-break: normal;
@@ -1449,17 +1465,18 @@
         const renderDSUTable = (rows, total, headerRows, label) => {
             const row = (r, css = '') => {
                 const cplVal = (r.leads || 0) ? fmtMoney(r.cpl) : '<em class="dash">—</em>';
-                const values = [fmtNum(r.meta_leads), fmtNum(r.google_leads ?? r.leads),
-                    fmtNum(r.leads), cplVal, fmtMoney(r.google_spend ?? r.spend),
+                const counts = [r.meta_leads, r.google_leads ?? r.leads, r.leads];
+                const values = [cplVal, fmtMoney(r.google_spend ?? r.spend),
                     r.meta_spend == null ? '—' : fmtMoney(r.meta_spend), fmtMoney(r.spend)];
                 return `<tr class="${css}"><td>${escapeHtml(r.course)}</td>
+                    ${counts.map(count => `<td class="text-center">${fmtNum(count)}</td>`).join('')}
                     ${values.map(value => `<td class="text-right num">${value}</td>`).join('')}</tr>`;
             };
             return `
                 <div class="report-table-container" role="region" aria-label="${label}" tabindex="0">
                     <table class="dsu-table">
                         <thead>${headerRows}
-                            <tr><th>Course</th><th class="text-right">Meta Leads</th><th class="text-right">Google Leads</th><th class="text-right">Total Leads</th><th class="text-right num">CPL</th><th class="text-right">Google Spend</th><th class="text-right">Meta Spend</th><th class="text-right">Total Spend ↓</th></tr>
+                            <tr><th>Course</th><th class="text-center">Meta Leads</th><th class="text-center">Google Leads</th><th class="text-center">Total Leads</th><th class="text-right num">CPL</th><th class="text-right">Google Spend</th><th class="text-right">Meta Spend</th><th class="text-right">Total Spend ↓</th></tr>
                         </thead>
                         <tbody>${rows.map(r => row(r)).join('')}
                             ${row({ ...total, course: 'TOTAL' }, 'dsu-total-row')}
@@ -1579,7 +1596,7 @@
 
         $('reportContent').innerHTML = `
             ${dsuTabBar()}
-            <div class="card">
+            <div class="card dsu-performance-card">
                 <div class="card-header">
                     <div class="report-title">DSU Course Performance Report</div>
                 </div>
@@ -1594,7 +1611,7 @@
                         ${renderDSUTable(c.rows, c.total, t2Header, 'Cumulative Performance table')}
                     </div>
                 </div>
-                <div style="margin-top:16px;display:flex;gap:.75rem;justify-content:flex-end">
+                <div style="margin-top:6px;display:flex;gap:.5rem;justify-content:flex-end">
                     <button class="btn btn-primary" onclick="downloadDSUPDF('daily')">Download Daily Performance PDF</button>
                     <button class="btn btn-success" onclick="downloadDSUPDF('cumulative')">Download Cumulative Performance PDF</button>
                 </div>
