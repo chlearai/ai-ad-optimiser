@@ -1,0 +1,66 @@
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from fastapi import HTTPException, Response
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from backend.db.models import LeadSquaredLead
+from backend.routes.dsu_report import _intelligence_access
+from backend.services import dsu_intelligence as li
+
+
+class DsuIntelligence(TestCase):
+    def test_authorisation(self):
+        db = Mock()
+        db.query.return_value.filter_by.return_value.first.return_value = None
+        with self.assertRaises(HTTPException) as exc:
+            _intelligence_access(Response(), db, SimpleNamespace(role="user", access_insightdesk=True, id=4))
+        self.assertEqual(exc.exception.status_code, 403)
+
+    def test_cohort_and_isolation(self):
+        engine = create_engine('sqlite://')
+        LeadSquaredLead.__table__.create(engine)
+        with Session(engine) as db:
+            for account, pid, source in [(1, 'a', 'GGL-BCA'), (1, 'a', 'GGL-BCA'),
+                                         (1, 'b', 'CHL-META'), (1, 'c', 'Organic'), (2, 'd', 'CHL-GGL')]:
+                db.add(LeadSquaredLead(account_id=account, prospect_id=pid, source=source,
+                    source_campaign='CHLEAR_DSU_BCA_Search', course='BCA', created_on='2026-12-04',
+                    raw_json='{"CreatedOn":"2026-12-03 20:00:00"}', application_status='Application Submitted'))
+            db.commit()
+            with patch.object(li.dsu, '_fetch_dsu_season_spend_by_course', return_value={}), patch.object(
+                    li.dsu, '_dsu_meta_by_course', return_value=({}, {}, 'unavailable')):
+                report = li.report(db, '2026-12-02', '2026-12-14')
+            self.assertEqual(sorted(r['source'] for r in report['leads']), ['Google', 'Meta'])
+            self.assertTrue(all(r['submitted'] and r['created'].startswith('2026-12-04T01:30') for r in report['leads']))
+            self.assertIsNone(report['spend']['Meta'])
+            with patch.object(li, '_get_lsq_credentials', return_value=('', '', '')):
+                self.assertEqual([r['id'] for r in li.audit(db, None, ['a', 'c', 'd'])], ['a'])
+
+    def test_legacy_remarks(self):
+        event = li.evidence({'EventCode':210,'Fields':[{'Key':'mx_Custom_7','Value':'Wrong number'}],
+                             'Data':[{'Key':'NotableEventDescription','Value':'<b>Parent</b> 1234567890'}]})
+        self.assertEqual(event['reason'], 'Wrong number')
+        self.assertEqual(event['note'], 'Parent [redacted]')
+        self.assertIsNone(li.evidence({'EventName':'Email Sent'}))
+
+    @patch.object(li.requests, 'Session')
+    def test_page_and_notes(self, factory):
+        client = factory.return_value.__enter__.return_value
+        client.get.return_value.json.return_value = [{'ProspectID':'a','ProspectStage':'Junk'}]
+        def response(data):
+            r = Mock()
+            r.json.return_value = data
+            return r
+        client.post.side_effect = [
+            response({'RecordCount':2,'ProspectActivities':[{'Id':'1','EventCode':'210',
+                      'ActivityFields':{'mx_Custom_6':'By mistake'},'CreatedOn':'2026-12-04 10:00:00'}]}),
+            response({'RecordCount':2,'ProspectActivities':[{'Id':'2','EventName':'Outbound Phone Call'}]}),
+            response({'List':[{'RelatedProspectId':'a','Note':'Check again'}, {'RelatedProspectId':'b','Note':'Other'}]})]
+        result = li.history(('k','s','https://api-in21.leadsquared.com/v2'), 'a')
+        self.assertTrue(result['complete'])
+        self.assertEqual(result['stage'], 'Junk')
+        self.assertEqual(result['events'][0]['reason'], 'By mistake')
+        self.assertEqual([e['kind'] for e in result['events']], ['Feedback','Outbound','Note'])
+        self.assertNotIn('Other', str(result))

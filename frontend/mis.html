@@ -1413,6 +1413,7 @@
     async function loadDSUReport() {
         try {
             const tab = dsuActiveTab || 't1t2';
+            if (tab === 'intelligence') return dsuIntelligence();
             if (tab === 't1t2') {
                 const params = `?t1_start=${dsuT1Range.start}&t1_end=${dsuT1Range.end}&t2_start=${dsuT2Range.start}&t2_end=${dsuT2Range.end}`;
                 const data = await api('GET', '/reports/dsu-performance' + params);
@@ -1445,6 +1446,7 @@
         const tabs = [
             { id: 't1t2', label: 'Course Performance' },
             { id: 't4', label: 'Applications' },
+            { id: 'intelligence', label: 'Lead Intelligence' },
             { id: 't5', label: 'Budget' },
             { id: 't7', label: 'Monthly Summary' },
         ];
@@ -4958,6 +4960,7 @@
         }
     })();
     </script>
+<script src="/static/dsu-intelligence.js?v=1"></script>
 <script src="/static/tlg-calling-analysis.js"></script>
 </body>
 </html>

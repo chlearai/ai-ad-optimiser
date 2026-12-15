@@ -1,0 +1,211 @@
+"""DSU paid-lead cohort and read-only LeadSquared activity evidence."""
+import json
+import re
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from html import unescape
+from threading import BoundedSemaphore
+from urllib.parse import urlparse
+
+import requests
+
+from backend.db.models import LeadSquaredLead
+from backend.services import dsu_data as dsu
+from backend.services.lsq_mirror import _get_lsq_credentials, _report_lead_course, shared_paid_source
+
+IST = timezone(timedelta(hours=5, minutes=30))
+_slots = BoundedSemaphore(3)
+
+
+def instant(value):
+    text = str(value or "").strip()
+    if len(text) < 16:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        try:
+            dt = datetime.strptime(text, "%d-%m-%Y %H:%M")
+        except ValueError:
+            return None
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(IST)
+
+
+def clean(value):
+    if not isinstance(value, str):
+        return ""
+    text = re.sub(r"<[^>]*>", " ", unescape(value))
+    text = re.sub(r"https?://\S+|\S+@\S+|(?:\+?\d[\s().-]*){9,}", "[redacted]", text)
+    return " ".join(text.split())[:800]
+
+
+def paid(row):
+    sources = {(v or "").strip().upper() for v in (row.source, row.student_source)}
+    tag = shared_paid_source(row.source, row.student_source)
+    if sources & dsu.EXCLUDED_SOURCES or not row.prospect_id:
+        return None
+    if not tag and not any(s.startswith(("GGL-", "GGL_")) or s in {"GGL", "GOOGLE", "GOOGLE ADS"} for s in sources):
+        return None
+    course = _report_lead_course(row, False, include_meta=True)
+    if course is None:
+        return None
+    if course in ("Direct Traffic", "GGL-DSAT"):
+        course = "B.Tech"
+    try:
+        raw = json.loads(row.raw_json or "{}") or {}
+    except ValueError:
+        raw = {}
+    created = instant(raw.get("CreatedOn"))
+    status = clean(row.application_status)
+    return dict(id=row.prospect_id, program=course or "Unmapped",
+                source="Meta" if tag == "CHL-META" else "Google",
+                campaign=row.source_campaign or "Unassigned",
+                date=row.created_on, created=created.isoformat() if created else None,
+                stage=clean(raw.get("ProspectStage") or row.student_stage),
+                application=status, submitted=status.lower() in dsu.APPLICATION_SUBMITTED_STATUSES)
+
+
+def report(db, start, end):
+    rows = db.query(LeadSquaredLead).filter(
+        LeadSquaredLead.account_id == 1, LeadSquaredLead.created_on.between(start, end)
+    ).order_by(LeadSquaredLead.synced_at.desc()).all()
+    leads = {}
+    for row in rows:
+        item = paid(row)
+        if item:
+            leads.setdefault(item["id"], item)
+    spend = {"Google": None, "Meta": None}
+    try:
+        spend["Google"] = dsu._fetch_dsu_season_spend_by_course(start, end)
+    except dsu.DsuSeasonSpendUnavailable:
+        pass
+    try:
+        meta, _, error = dsu._dsu_meta_by_course(start, end)
+        if not error:
+            spend["Meta"] = dict(meta)
+    except Exception:
+        pass  # Unavailable must stay distinct from zero.
+    return dict(leads=sorted(leads.values(), key=lambda x: x["created"] or x["date"], reverse=True),
+                spend=spend, targets={c["key"]: c["target"] for c in dsu.CAMPUS4_COURSES + dsu.CAMPUS3_COURSES},
+                asOf=datetime.now(IST).isoformat())
+
+
+def unpack(activity):
+    fields = dict(activity)
+    for key in ("Data", "Fields", "ActivityFields"):
+        block = activity.get(key) or {}
+        if isinstance(block, list):
+            block = {p.get("Key"): p.get("Value") for p in block if isinstance(p, dict)}
+        if isinstance(block, dict):
+            fields.update({k: v for k, v in block.items() if v})
+    return fields
+
+
+def evidence(activity):
+    f = unpack(activity)
+    name = str(f.get("EventName") or "").lower().strip()
+    if str(f.get("EventCode")) == "210" or name == "call feedback":
+        kind = "Feedback"
+    elif name in {"outbound phone call", "outbound call", "outgoing call", "phone call outbound", "call outbound"}:
+        kind = "Outbound"
+    elif name in {"inbound phone call", "inbound call", "incoming call", "phone call inbound", "call inbound"}:
+        kind = "Inbound"
+    elif name in {"note", "note added", "notes", "added note"}:
+        kind = "Note"
+    else:
+        return None
+    at = instant(f.get("CreatedOn"))
+    feedback = kind == "Feedback"
+    follow = instant(f.get("mx_Custom_1")) if feedback else None
+    remarks = list(dict.fromkeys(clean(f.get(key)) for key in (
+        "ActivityEvent_Note", "ActivityEventNote", "Notes", "Note", "Remarks",
+        "CallRemarks", "mx_Remarks", "mx_Call_Remarks", "NotableEventDescription")))
+    reasons = [clean(f.get(k)) for k in ("mx_Custom_6", "mx_Custom_7")] if feedback else []
+    status = clean(f.get("mx_Custom_2") if feedback else f.get("CallStatus") or f.get("StatusCode") or f.get("CallStatusName"))
+    outcome = clean(f.get("mx_Custom_3")) if feedback else ""
+    return dict(kind=kind, at=at.isoformat() if at else None, author=clean(f.get("CreatedByName")),
+                status=status, outcome=outcome, reason=" / ".join(filter(None, reasons)),
+                note=" · ".join(filter(None, remarks)), follow=follow.isoformat() if follow else None)
+
+
+def history(credentials, pid):
+    key, secret, base = credentials
+    result = dict(id=pid, complete=False, events=[], profile=False)
+    if not (key and secret and base and urlparse(base).scheme == "https"
+            and (urlparse(base).hostname or "").endswith(".leadsquared.com")):
+        return result
+    headers = {"x-LSQ-AccessKey": key, "x-LSQ-SecretKey": secret}
+    with _slots, requests.Session() as session:
+        session.headers.update(headers)
+        try:
+            r = session.get(base + "/LeadManagement.svc/Leads.GetById",
+                            params={"id": pid}, timeout=(3, 6), allow_redirects=False)
+            r.raise_for_status()
+            lead = r.json()[0]
+            if str(lead.get("ProspectID", "")).lower() == pid.lower():
+                stage = clean(lead.get("ProspectStage") or lead.get("Stage") or lead.get("mx_Student_Stage"))
+                result.update(profile=bool(stage), stage=stage, owner=clean(lead.get("OwnerIdName") or lead.get("OwnerName")),
+                              callStatus=clean(lead.get("mx_Call_Status")), leadNote=clean(lead.get("mx_Call_Feedback")))
+                if lead.get("mx_Application_Status"):
+                    status = clean(lead["mx_Application_Status"])
+                    result.update(application=status, submitted=status.lower() in dsu.APPLICATION_SUBMITTED_STATUSES)
+        except (requests.RequestException, ValueError, TypeError, KeyError, IndexError, AttributeError):
+            pass
+        seen = set()
+        try:
+            for index in range(5):
+                r = session.post(base + "/ProspectActivity.svc/Retrieve", params={"leadId": pid},
+                                 json={"Paging": {"Offset": str(index), "RowCount": "50"}},
+                                 timeout=(3, 8), allow_redirects=False)
+                r.raise_for_status()
+                payload = r.json()
+                batch = payload["ProspectActivities"]
+                if not isinstance(batch, list):
+                    break
+                count = payload.get("RecordCount")
+                for act in batch:
+                    if str(act.get("RelatedProspectId") or pid).lower() != pid.lower():
+                        return result
+                    uid = act.get("Id") or json.dumps(act, sort_keys=True)
+                    if uid in seen:
+                        continue
+                    seen.add(uid)
+                    item = evidence(act)
+                    if item:
+                        result["events"].append(item)
+                if (count is not None and len(seen) >= int(count)) or (count is None and len(batch) < 50):
+                    result["complete"] = True
+                    break
+                if not batch:
+                    break
+        except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError):
+            pass
+        # Standalone notes are context, never proof of a call or its outcome.
+        try:
+            r = session.post(base + "/LeadManagement.svc/RetrieveNote",
+                             json={"Parameter": {"RelatedId": pid},
+                                   "Paging": {"PageIndex": 1, "PageSize": 50},
+                                   "Sorting": {"ColumnName": "CreatedOn", "Direction": "1"}},
+                             timeout=(3, 6), allow_redirects=False)
+            r.raise_for_status()
+            notes = r.json()["List"]
+            for note in notes:
+                if str(note.get("RelatedProspectId", "")).lower() == pid.lower():
+                    event = evidence(dict(note, EventName="Note"))
+                    if event and event["note"] and event not in result["events"]:
+                        result["events"].append(event)
+            result["notesRead"] = len(notes) < 50
+        except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError):
+            result["notesRead"] = False
+    result["events"].sort(key=lambda e: e["at"] or "", reverse=True)
+    return result
+
+
+def audit(db, account, ids):
+    rows = db.query(LeadSquaredLead).filter(
+        LeadSquaredLead.account_id == 1, LeadSquaredLead.prospect_id.in_(ids),
+        LeadSquaredLead.created_on >= dsu.DSU_SEASON_START).all()
+    allowed = {r.prospect_id for r in rows if paid(r)}
+    credentials = _get_lsq_credentials(account)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return list(pool.map(lambda pid: history(credentials, pid), sorted(allowed)))
