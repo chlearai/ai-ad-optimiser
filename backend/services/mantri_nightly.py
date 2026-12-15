@@ -147,8 +147,7 @@ def run():
     end = today - timedelta(days=1)
     stamp = now.strftime('%d %b %Y %H:%M IST')
     with SessionLocal() as db, sheet_refresh_lock:
-        if not db.execute(text('SELECT pg_try_advisory_xact_lock(659767289051926)')).scalar():
-            return
+        db.execute(text('SELECT pg_advisory_xact_lock(659767289051926)'))
         account = db.query(Account).filter(Account.meta_external_id.in_((meta.ACCOUNT, 'act_'+meta.ACCOUNT))).one()
         if account.name.strip().casefold() != 'mantri webcity':
             raise ValueError('Wrong account')
@@ -171,9 +170,9 @@ def run():
             if len(amounts) != len(insights) or str(end) not in amounts:
                 raise ValueError('Incomplete account report')
             sheets = meta.sheets_client(account)
-            token = os.getenv('MANTRI_META_LEADS_TOKEN') or os.getenv('META_SYSTEM_USER_TOKEN')
             step = 'Instant Forms'
             try:
+                token = meta.lead_token(account)
                 if not token:
                     raise ValueError('Missing Meta token')
                 submissions = meta.fetch_submissions(token, today)

@@ -32,6 +32,11 @@ def start_scheduler():
     _scheduler.add_job(_auto_refresh_live_metrics, 'interval', minutes=10, id='auto_metrics_refresh', replace_existing=True, next_run_time=datetime.utcnow() + timedelta(seconds=30))
     # Per-account LeadSquared lead mirror sync (default 10 minutes, configurable per account)
     _schedule_lsq_sync_jobs(_scheduler)
+    from backend.services.webcity_intake import reconcile
+    _scheduler.add_job(reconcile, 'cron', minute='2,17,32,47', timezone='Asia/Kolkata',
+                       id='webcity_account_forms', max_instances=1, coalesce=True,
+                       replace_existing=True, misfire_grace_time=600,
+                       next_run_time=datetime.now(timezone.utc)+timedelta(seconds=45))
     # Daily smart keyword + search term audit at 8:00 AM IST = 2:30 AM UTC
     # DISABLED: campaign-level manual audits are now used instead. Re-enable after AI is retrained.
     # _scheduler.add_job(_run_daily_smart_audit, 'cron', hour=2, minute=30, id='daily_smart_audit', replace_existing=True)

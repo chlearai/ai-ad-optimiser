@@ -12,7 +12,7 @@ from backend.services.mantri_sheets import (
 )
 
 ACCOUNT = "659767289051926"
-FORM = "1136593839291469"
+PAGE = "142850505725580"
 FIELDS = (
     "which_home_are_you_looking_for?", "what_is_your_budget?",
     "when_are_you_planning_to_buy?", "when_would_you_like_to_visit_webcity?",
@@ -61,19 +61,26 @@ def graph_rows(path, token, fields):
         seen_cursors.add(cursor)
 
 
+def lead_token(account):
+    from backend.services.connectors import get_meta_access_token
+    return os.getenv("MANTRI_META_LEADS_TOKEN") or get_meta_access_token(account)
+
+
+def account_records(token):
+    # Ad edges include forms omitted from the creative's object_story_spec.
+    ads = {a["id"] for a in graph_rows(f"act_{ACCOUNT}/ads", token, "id")}
+    if not ads:
+        raise ValueError("Empty Webcity ad inventory")
+    for ad in sorted(ads):
+        for row in graph_rows(f"{ad}/leads", token, "id,created_time,ad_id,field_data"):
+            if str(row.get("ad_id")) != ad:
+                raise ValueError("Unexpected ad in Webcity lead response")
+            yield row
+
+
 def fetch_submissions(token, today):
-    ads, forms, leads = set(), {FORM}, {}
-    for ad in graph_rows(f"act_{ACCOUNT}/ads", token, "id,creative{object_story_spec}"):
-        ads.add(ad["id"])
-        spec = (ad.get("creative") or {}).get("object_story_spec") or {}
-        for key in ("link_data", "video_data"):
-            form = spec.get(key, {}).get("call_to_action", {}).get("value", {}).get("lead_gen_form_id")
-            if form and str(form).isdigit():
-                forms.add(str(form))
-    for record in (row for form in forms for row in graph_rows(
-            f"{form}/leads", token, "id,created_time,ad_id,field_data")):
-        if record.get("ad_id") not in ads:
-            continue
+    leads = {}
+    for record in account_records(token):
         if not record.get("field_data"):
             raise ValueError("Meta lead field data unavailable")
         stamp = datetime.fromisoformat(record["created_time"])
@@ -83,6 +90,8 @@ def fetch_submissions(token, today):
         if not INCEPTION <= stamp.date() <= today:
             continue
         fields = {field["name"]: "; ".join(field.get("values", [])) for field in record["field_data"]}
+        if not (fields.get("phone_number") or fields.get("email")):
+            raise ValueError("Review new Webcity form contact fields")
         key = submission_id(record["id"])
         row = [stamp.isoformat(), *[fields.get(name, "") for name in FIELDS], "", "", key]
         if key in leads and leads[key] != row:
@@ -132,8 +141,9 @@ def sync(sheets, leads, today, insights):
         if leads[key][0][:10] != stored[key][0][:10]:
             raise ValueError("Submission date differs between Meta and LEADS META")
     # A nonempty overlap confirms the token can actually retrieve production leads.
-    if stored and not leads.keys() & stored.keys():
-        raise ValueError("Meta returned no overlap with the existing lead sheet")
+    recent = {k for k,r in stored.items() if r[0][:10] >= (today-timedelta(days=30)).isoformat()}
+    if recent - leads.keys():
+        raise ValueError("Meta coverage incomplete for recent Webcity submissions")
     missing = sorted((leads[key] for key in leads.keys() - stored.keys()), key=lambda row: (row[0], row[-1]))
     last = max(rows) + 1
     totals = [i + 2 for i, row in enumerate(daily) if row and row[0] == "TOTAL"]
@@ -149,6 +159,8 @@ def sync(sheets, leads, today, insights):
             "rows": [{"values": [{"userEnteredValue": {"stringValue": cell}} if cell else {} for cell in row]}
                      for row in missing],
         }})
+    if workbook_rows(sheets, today) != (rows, daily, size):
+        raise ValueError("Workbook changed during sync; reconcile on next run")
     sheets.batchUpdate(spreadsheetId=SPREADSHEET_ID, body={"requests": updates}).execute()
     verified, report, _ = workbook_rows(sheets, today)
     actual = [submission_id(row[10]) for i, row in verified.items() if i and len(row) > 10 and row[10]]

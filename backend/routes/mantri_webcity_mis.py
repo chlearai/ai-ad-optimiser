@@ -5,7 +5,9 @@ import json
 from threading import Lock
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+import hmac
+import os
 from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -17,6 +19,35 @@ router = APIRouter(prefix='/api/mantri-webcity', tags=['Mantri Webcity MIS'])
 IST = timezone(timedelta(hours=5, minutes=30))
 START = date(2026, 11, 17)
 sheet_refresh_lock = Lock()
+
+
+@router.get('/meta/lead-events')
+def verify_lead_events(request: Request):
+    params = request.query_params
+    secret = os.getenv('MANTRI_META_VERIFY_TOKEN')
+    if not secret or params.get('hub.mode') != 'subscribe' or not hmac.compare_digest(
+            params.get('hub.verify_token','').encode(), secret.encode()):
+        raise HTTPException(403)
+    return Response(params.get('hub.challenge',''), media_type='text/plain')
+
+
+@router.post('/meta/lead-events')
+async def lead_events(request: Request, background: BackgroundTasks):
+    from backend.services.mantri_meta_leads import PAGE
+    from backend.services.webcity_intake import reconcile
+    raw = await request.body()
+    secret = os.getenv('MANTRI_META_APP_SECRET') or os.getenv('META_APP_SECRET')
+    if not secret or not hmac.compare_digest(request.headers.get('x-hub-signature-256','').encode(),
+            b'sha256='+hmac.new(secret.encode(),raw,'sha256').hexdigest().encode()):
+        raise HTTPException(403)
+    payload = json.loads(raw)
+    # Use signed events only as wakeups. Read actual records from the verified account.
+    if payload.get('object') == 'page' and any(
+        str(entry.get('id')) == PAGE and any(c.get('field')=='leadgen' for c in entry.get('changes',[]))
+        for entry in payload.get('entry',[])
+    ):
+        background.add_task(reconcile,event=True)
+    return {'ok': True}
 
 
 class SheetCheck(BaseModel):
