@@ -586,10 +586,12 @@
             max-width: none;
         }
         .dsu-course-panel .dsu-table :is(th, td) {
-            padding: 5px 8px;
+            padding: 5px 4px;
             vertical-align: middle;
         }
         .dsu-course-panel .dsu-table thead th {
+            font-size: 11px;
+            letter-spacing: normal;
             white-space: normal;
             word-break: normal;
             overflow-wrap: normal;
@@ -1447,19 +1449,17 @@
         const renderDSUTable = (rows, total, headerRows, label) => {
             const row = (r, css = '') => {
                 const cplVal = (r.leads || 0) ? fmtMoney(r.cpl) : '<em class="dash">—</em>';
-                const lead = fmtNum(r.leads);
-                const breakdown = `Google: ${fmtNum(r.google_leads ?? r.leads)} · Meta: ${fmtNum(r.meta_leads)}`;
-                const values = [cplVal, fmtMoney(r.google_spend ?? r.spend),
+                const values = [fmtNum(r.meta_leads), fmtNum(r.google_leads ?? r.leads),
+                    fmtNum(r.leads), cplVal, fmtMoney(r.google_spend ?? r.spend),
                     r.meta_spend == null ? '—' : fmtMoney(r.meta_spend), fmtMoney(r.spend)];
                 return `<tr class="${css}"><td>${escapeHtml(r.course)}</td>
-                    <td class="text-right num" title="${breakdown}" aria-label="${lead} total. ${breakdown}">${lead}</td>
                     ${values.map(value => `<td class="text-right num">${value}</td>`).join('')}</tr>`;
             };
             return `
                 <div class="report-table-container" role="region" aria-label="${label}" tabindex="0">
                     <table class="dsu-table">
                         <thead>${headerRows}
-                            <tr><th>Course</th><th class="text-right">Lead</th><th class="text-right num">CPL</th><th class="text-right">Google Spend</th><th class="text-right">Meta Spend</th><th class="text-right">Total Spend ↓</th></tr>
+                            <tr><th>Course</th><th class="text-right">Meta Leads</th><th class="text-right">Google Leads</th><th class="text-right">Total Leads</th><th class="text-right num">CPL</th><th class="text-right">Google Spend</th><th class="text-right">Meta Spend</th><th class="text-right">Total Spend ↓</th></tr>
                         </thead>
                         <tbody>${rows.map(r => row(r)).join('')}
                             ${row({ ...total, course: 'TOTAL' }, 'dsu-total-row')}
@@ -1565,13 +1565,13 @@
             ? `${formatHeaderDate(dsuT1Range.start)} — ${formatHeaderDate(dsuT1Range.end)}`
             : (dsuT1Range.preset === 'today' ? `Today: ${formatHeaderDate(dsuT1Range.start)}` : formatHeaderDate(dsuT1Range.start));
         const t1Header = `
-            <tr><th colspan="6" class="dsu-mis-row">${t1DateLabel}</th></tr>
+            <tr><th colspan="8" class="dsu-mis-row">${t1DateLabel}</th></tr>
         `;
         const t1Controls = `
             <div class="report-controls-row">${dsuT1DateSelector()}</div>
         `;
         const t2Header = `
-            <tr><th colspan="6" class="dsu-mis-row">${['custom', 'inception'].includes(dsuT2Range.preset) ? `${formatHeaderDate(dsuT2Range.start)} — ${formatHeaderDate(dsuT2Range.end)}` : formatHeaderDate(dsuT2Range.end)}</th></tr>
+            <tr><th colspan="8" class="dsu-mis-row">${['custom', 'inception'].includes(dsuT2Range.preset) ? `${formatHeaderDate(dsuT2Range.start)} — ${formatHeaderDate(dsuT2Range.end)}` : formatHeaderDate(dsuT2Range.end)}</th></tr>
         `;
         const t2Controls = `
             <div class="report-controls-row">${dsuT2DateSelector()}</div>
