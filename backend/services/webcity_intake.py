@@ -3,6 +3,8 @@ import json
 import logging
 import os
 import re
+from decimal import Decimal
+from backend.services.mantri_performance import fetch_meta_insights
 from datetime import datetime
 import requests
 from backend.services import mantri_meta_leads as meta
@@ -63,6 +65,43 @@ def check_people(db, account, sheets, today):
         raise ValueError('CRM status verification failed')
 
 
+def account_spend(account, today):
+    start = max(meta.INCEPTION, today - meta.timedelta(days=13))
+    rows, source = fetch_meta_insights(account, start, today)
+    if str(source['id']).removeprefix('act_') != meta.ACCOUNT:
+        raise ValueError('Unexpected spend account')
+    amounts = {}
+    for row in rows:
+        day = row['date_start']
+        amount = Decimal(str(row['spend']))
+        if (not start.isoformat() <= day <= today.isoformat() or day in amounts
+                or not amount.is_finite() or amount < 0):
+            raise ValueError('Invalid daily spend')
+        amounts[day] = amount
+    return rows, amounts
+
+
+def verify_spend(sheets, today, amounts):
+    report = meta.workbook_rows(sheets, today)[1]
+    total = Decimal(0)
+    for offset, row in enumerate(report[1:-1]):
+        day = (meta.INCEPTION + meta.timedelta(days=offset)).isoformat()
+        if len(row) < 4 or row[3] == '':
+            if day in amounts or row[1]:
+                raise ValueError('Missing daily spend')
+            continue
+        amount = Decimal(str(row[3]))
+        if day in amounts and amounts[day] != amount:
+            raise ValueError('Daily spend mismatch')
+        total += amount
+    mis = sheets.values().get(spreadsheetId=meta.SPREADSHEET_ID, range="'MIS '!F5:F6",
+                              valueRenderOption="UNFORMATTED_VALUE").execute()['values']
+    if any(abs(Decimal(str(x))-total) >= Decimal('0.005')
+           for x in (report[-1][3], mis[0][0], mis[1][0])):
+        raise ValueError('Spend total mismatch')
+    return total
+
+
 def reconcile(event=False):
     from sqlalchemy import text
     from backend.db.database import SessionLocal
@@ -81,16 +120,30 @@ def reconcile(event=False):
         verified = False
         leads = {}
         added = 0
+        spend_ok = False
         try:
             leads = meta.fetch_submissions(meta.lead_token(account),now.date())
+            try:
+                insights, amounts = account_spend(account, now.date())
+                log.info('Webcity account spend retrieved for %d days', len(amounts))
+            except Exception as exc:
+                insights, amounts = [], {}
+                log.warning('Webcity account spend pending (%s)', type(exc).__name__)
             step = 'Google Sheets access'
             if not os.getenv('MANTRI_GOOGLE_SA_JSON') and not account.crm_credentials:
                 raise ValueError('Missing Mantri Sheets credentials')
             sheets = meta.sheets_client(account)
             step = 'Workbook validation and sync'
-            added,total = meta.sync(sheets,leads,now.date(),[])
+            added,total = meta.sync(sheets,leads,now.date(),insights)
             verified = True
-            note = f'{total} submissions verified, {added} added. Spend checked separately.'
+            note = f'{total} submissions verified, {added} added.'
+            if now.date().isoformat() in amounts:
+                step = 'Spend verification'
+                spent = verify_spend(sheets, now.date(), amounts)
+                spend_ok = True
+                note += f' Account spend INR {spent:.2f} including partial today.'
+            else:
+                note += ' Current account spend pending.'
             log.info('Webcity account sync: %s',note)
         except Exception as exc:
             reason = str(exc) if isinstance(exc,meta.MetaReadError) else type(exc).__name__
@@ -101,8 +154,8 @@ def reconcile(event=False):
         for tab in ('LEADS META','Day Wise','MIS'):
             old = state.get(tab,{})
             saved = verified and (tab!='LEADS META' or added)
-            covered = tab=='LEADS META' or (old.get('result')=='Verified' and old.get('through')==str(now.date()-meta.timedelta(days=1)))
-            state[tab] = dict(checked=stamp, through=str(now.date()) if verified and tab=='LEADS META' else old.get('through'),
+            covered = tab=='LEADS META' or spend_ok
+            state[tab] = dict(checked=stamp, through=str(now.date()) if verified and covered else old.get('through'),
                               updated=stamp if saved else old.get('updated'),
                               result=('Verified' if covered else 'Review') if verified else 'Blocked',
                               note=note)

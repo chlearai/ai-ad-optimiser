@@ -2,11 +2,34 @@ from datetime import date
 from unittest import TestCase
 from unittest.mock import patch, MagicMock
 from backend.services import mantri_meta_leads as meta
-from backend.services.webcity_intake import matches
+from backend.services.webcity_intake import matches, account_spend, verify_spend
 
 
 class WebcityIntake(TestCase):
     today = date(2026,12,15)
+
+    @patch('backend.services.webcity_intake.fetch_meta_insights')
+    def test_daily_account_scope(self, fetch):
+        row = dict(date_start='2026-12-15', spend='123.45')
+        fetch.return_value = ([row], dict(id='act_'+meta.ACCOUNT))
+        self.assertEqual(str(account_spend(None,self.today)[1]['2026-12-15']), '123.45')
+        fetch.return_value = ([row,row], dict(id=meta.ACCOUNT))
+        with self.assertRaises(ValueError):
+            account_spend(None,self.today)
+        fetch.return_value = ([row], dict(id='other'))
+        with self.assertRaises(ValueError):
+            account_spend(None,self.today)
+
+    @patch.object(meta,'workbook_rows')
+    def test_readback(self, read):
+        read.return_value = ({}, [[],[1,2,5,10],['TOTAL',2,5,10]], 100)
+        result = MagicMock()
+        get = result.values.return_value.get.return_value.execute
+        get.return_value = dict(values=[[10],[10]])
+        self.assertEqual(verify_spend(result,meta.INCEPTION,{'2026-12-04':10}),10)
+        get.return_value = dict(values=[[10],[9]])
+        with self.assertRaises(ValueError):
+            verify_spend(result,meta.INCEPTION,{'2026-12-04':10})
 
     def lead(self, ad):
         return dict(id='l:'+ad, ad_id=ad, created_time='2026-12-14T20:30:00+0000',
