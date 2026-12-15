@@ -93,7 +93,8 @@ def reconcile(event=False):
             note = f'{total} submissions verified, {added} added. Spend checked separately.'
             log.info('Webcity account sync: %s',note)
         except Exception as exc:
-            note = f'{step} blocked ({type(exc).__name__}). Meta IDs retrieved: {len(leads)}.'
+            reason = str(exc) if isinstance(exc,meta.MetaReadError) else type(exc).__name__
+            note = f'{step} blocked ({reason}). Meta IDs retrieved: {len(leads)}.'
             log.warning('Webcity account sync: %s',note)
         item = db.query(AppSetting).filter_by(key=key).with_for_update().first() or AppSetting(key=key)
         state = json.loads(item.value or '{}')

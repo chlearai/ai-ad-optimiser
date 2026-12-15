@@ -3,6 +3,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 import os
 import re
+import time
 
 import requests
 
@@ -27,20 +28,32 @@ def submission_id(value):
     return value.removeprefix("l:")
 
 
+class MetaReadError(RuntimeError):
+    pass
+
+
 def graph_get(path, token, params):
     version = os.getenv("MANTRI_META_GRAPH_VERSION", "v25.0")
-    try:
-        response = requests.get(
-            f"https://graph.facebook.com/{version}/{path}",
-            headers={"Authorization": f"Bearer {token}"}, params=params, timeout=30,
-        )
-        payload = response.json()
-    except (requests.RequestException, ValueError):
-        raise RuntimeError("Meta lead API request failed") from None
-    if not response.ok or "error" in payload:
-        code = payload.get("error", {}).get("code")
-        raise RuntimeError(f"Meta lead API denied or failed for {path} (HTTP {response.status_code}, code {code})")
-    return payload
+    for delay in (2, 8, 0):
+        try:
+            response = requests.get(
+                f"https://graph.facebook.com/{version}/{path}",
+                headers={"Authorization": f"Bearer {token}"}, params=params, timeout=30,
+            )
+            payload = response.json()
+        except (requests.RequestException, ValueError) as exc:
+            message = 'Meta transport '+type(exc).__name__
+        else:
+            if response.ok and "error" not in payload:
+                return payload
+            error = payload.get('error', {})
+            code = error.get('code')
+            message = f"Meta HTTP {response.status_code}, code {code}/{error.get('error_subcode',0)}"
+            if response.status_code < 500 and not error.get('is_transient'):
+                raise MetaReadError(message)
+        if delay:
+            time.sleep(delay)
+    raise MetaReadError(message)
 
 
 def graph_rows(path, token, fields):
