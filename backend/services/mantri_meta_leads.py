@@ -81,11 +81,17 @@ def lead_token(account):
 
 def account_records(token):
     # Ad edges include forms omitted from the creative's object_story_spec.
-    ads = {a["id"] for a in graph_rows(f"act_{ACCOUNT}/ads", token, "id")}
+    fields = "id,created_time,ad_id,field_data"
+    ads = list(graph_rows(f"act_{ACCOUNT}/ads", token, f"id,leads.limit(100){{{fields}}}"))
     if not ads:
         raise ValueError("Empty Webcity ad inventory")
-    for ad in sorted(ads):
-        for row in graph_rows(f"{ad}/leads", token, "id,created_time,ad_id,field_data"):
+    for item in ads:
+        ad = item["id"]
+        page = item.get("leads", {})
+        # Re-read the complete edge only for an ad with more than one page.
+        records = (graph_rows(f"{ad}/leads", token, fields)
+                   if page.get("paging", {}).get("next") else page.get("data", []))
+        for row in records:
             if str(row.get("ad_id")) != ad:
                 raise ValueError("Unexpected ad in Webcity lead response")
             yield row

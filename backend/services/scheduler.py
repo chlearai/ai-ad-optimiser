@@ -33,7 +33,7 @@ def start_scheduler():
     # Per-account LeadSquared lead mirror sync (default 10 minutes, configurable per account)
     _schedule_lsq_sync_jobs(_scheduler)
     from backend.services.webcity_intake import reconcile
-    _scheduler.add_job(reconcile, 'cron', minute='2-59/5', timezone='Asia/Kolkata',
+    _scheduler.add_job(reconcile, 'cron', minute='2,17,32,47', timezone='Asia/Kolkata',
                        id='webcity_account_forms', max_instances=1, coalesce=True,
                        replace_existing=True, misfire_grace_time=600,
                        next_run_time=datetime.now(timezone.utc)+timedelta(seconds=45))

@@ -37,15 +37,19 @@ class WebcityIntake(TestCase):
 
     def test_all_ads_including_same_contact(self):
         with patch.object(meta,'graph_rows',side_effect=[
-            [{'id':'1'},{'id':'2'}],[self.lead('1')]*2,[self.lead('2')]]) as api:
+            [{'id':'1','leads':{'data':[self.lead('1')]*2}},
+             {'id':'2','leads':{'paging':{'next':'more'}}},{'id':'3'}],
+            [self.lead('2')]]) as api:
             rows = meta.fetch_submissions('fake', self.today)
             self.assertEqual(set(rows),{'1','2'})
             self.assertEqual(rows['1'][8:10],['',''])
             self.assertTrue(rows['1'][0].startswith('2026-12-15'))
             self.assertEqual(api.call_args_list[0].args[0],'act_659767289051926/ads')
+            self.assertEqual(api.call_count,2)
+            self.assertEqual(api.call_args_list[1].args[0],'2/leads')
 
     def test_wrong_ad(self):
-        with patch.object(meta,'graph_rows',side_effect=[[{'id':'1'}],[self.lead('2')]]):
+        with patch.object(meta,'graph_rows',return_value=[{'id':'1','leads':{'data':[self.lead('2')]}}]):
             with self.assertRaises(ValueError):
                 meta.fetch_submissions('fake', self.today)
 
