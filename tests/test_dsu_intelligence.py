@@ -12,6 +12,30 @@ from backend.services import dsu_intelligence as li
 
 
 class DsuIntelligence(TestCase):
+    def test_dsu_phone_payload_uses_original_utc_time(self):
+        for code, kind in [('22', 'Outbound'), (21, 'Inbound')]:
+            event = li.evidence({'EventCode': code, 'CreatedOn': '2026-12-14 19:00:00',
+                                 'Data': [{'Key': 'CreatedOn', 'Value': '12/14/2026 7:00:00 PM'}],
+                                 'ActivityFields': {'mx_Custom_7': 'Answered', 'Duration': '18',
+                                                    'ActivityEvent_Note': 'Caller{=}Private{next}ResourceURL{=}private'}})
+            self.assertEqual(event['at'], '2026-12-15T00:30:00+05:30')
+            self.assertEqual((event['kind'], event['seconds'], event['status']), (kind, 18, 'Answered'))
+            self.assertFalse(event['note'])
+            self.assertNotIn('Private', str(event))
+        missed = li.evidence({'EventName': 'Inbound Phone Call Activity',
+                              'ActivityFields': {'mx_Custom_7': 'Missed', 'mx_Custom_3': '0'}})
+        self.assertEqual((missed['kind'], missed['seconds'], missed['status']), ('Inbound', 0, 'Missed'))
+
+    def test_ncx_and_stage(self):
+        transcript = li.evidence({'EventCode': 263, 'ActivityFields': {
+            'mx_Custom_1': '{"mx_CustomObject_81":"student: 1234567890","other":"hidden"}'}})
+        self.assertEqual(transcript['note'], 'student: [redacted]')
+        quality = li.evidence({'EventCode': 262, 'mx_Custom_1': {'mx_CustomObject_84': 'Explain fees'}})
+        self.assertEqual(quality['note'], 'Explain fees')
+        stage = li.evidence({'EventCode': 3002, 'PreviousStage': 'Application Expected', 'CurrentStage': 'Junk'})
+        self.assertEqual((stage['status'], stage['outcome']), ('Application Expected', 'Junk'))
+        self.assertIn('Ready to fill form', li.evidence({'EventCode': 210, 'mx_Custom_4': 'Ready to fill form'})['note'])
+
     def test_authorisation(self):
         db = Mock()
         db.query.return_value.filter_by.return_value.first.return_value = None

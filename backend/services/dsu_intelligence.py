@@ -98,21 +98,44 @@ def unpack(activity):
             block = {p.get("Key"): p.get("Value") for p in block if isinstance(p, dict)}
         if isinstance(block, dict):
             fields.update({k: v for k, v in block.items() if v})
+    # LSQ Data/ActivityFields can repeat these in localized display format.
+    for key in ("CreatedOn", "EventCode", "EventName"):
+        if activity.get(key):
+            fields[key] = activity[key]
     return fields
+
+
+def ncx_text(value, kind):
+    try:
+        obj = json.loads(value) if isinstance(value, str) else value
+    except ValueError:
+        return ""
+    if not isinstance(obj, dict):
+        return ""
+    if kind == "Quality":
+        return " · ".join(filter(None, (clean(obj.get("mx_CustomObject_82")),
+                                       clean(obj.get("mx_CustomObject_84")))))
+    # Only return transcript text, never recording links or connector metadata.
+    lines = str(obj.get("mx_CustomObject_81") or "").splitlines()
+    return "\n".join(filter(None, (clean(line) for line in lines)))[:12000]
 
 
 def evidence(activity):
     f = unpack(activity)
     name = str(f.get("EventName") or "").lower().strip()
-    if str(f.get("EventCode")) == "210" or name == "call feedback":
+    codes = {"21": "Inbound", "22": "Outbound", "210": "Feedback",
+             "262": "Quality", "263": "Transcript", "3002": "Stage"}
+    kind = codes.get(str(f.get("EventCode")))
+    name = name.removesuffix(" activity")
+    if kind is None and name == "call feedback":
         kind = "Feedback"
-    elif name in {"outbound phone call", "outbound call", "outgoing call", "phone call outbound", "call outbound"}:
+    elif not kind and name in {"outbound phone call", "outbound call", "outgoing call", "phone call outbound", "call outbound"}:
         kind = "Outbound"
-    elif name in {"inbound phone call", "inbound call", "incoming call", "phone call inbound", "call inbound"}:
+    elif not kind and name in {"inbound phone call", "inbound call", "incoming call", "phone call inbound", "call inbound"}:
         kind = "Inbound"
-    elif name in {"note", "note added", "notes", "added note"}:
+    elif not kind and name in {"note", "note added", "notes", "added note"}:
         kind = "Note"
-    else:
+    if not kind:
         return None
     at = instant(f.get("CreatedOn"))
     feedback = kind == "Feedback"
@@ -123,7 +146,24 @@ def evidence(activity):
     reasons = [clean(f.get(k)) for k in ("mx_Custom_6", "mx_Custom_7")] if feedback else []
     status = clean(f.get("mx_Custom_2") if feedback else f.get("CallStatus") or f.get("StatusCode") or f.get("CallStatusName"))
     outcome = clean(f.get("mx_Custom_3")) if feedback else ""
-    return dict(kind=kind, at=at.isoformat() if at else None, author=clean(f.get("CreatedByName")),
+    seconds = None
+    if kind in ("Inbound", "Outbound"):
+        # DSU embeds phone numbers, recording URLs and IDs in ActivityEvent_Note.
+        # It is a telephony payload, not a counsellor's free-text note.
+        remarks = []
+        status = clean(f.get("mx_Custom_7")) or status or clean(f.get("Status"))
+        duration = str(f.get("Duration") if f.get("Duration") is not None else f.get("mx_Custom_3"))
+        if re.fullmatch(r"\d{1,7}", duration):
+            seconds = int(duration)
+    elif kind == "Stage":
+        status, outcome = clean(f.get("PreviousStage")), clean(f.get("CurrentStage"))
+        remarks = [clean(f.get("Comment"))]
+    elif kind in ("Transcript", "Quality"):
+        status = ""
+        remarks = [ncx_text(f.get("mx_Custom_1"), kind)]
+    elif feedback:
+        remarks.extend(clean(f.get(k)) for k in ("mx_Custom_4", "mx_Custom_5"))
+    return dict(kind=kind, seconds=seconds, at=at.isoformat() if at else None, author=clean(f.get("CreatedByName")),
                 status=status, outcome=outcome, reason=" / ".join(filter(None, reasons)),
                 note=" · ".join(filter(None, remarks)), follow=follow.isoformat() if follow else None)
 
@@ -188,7 +228,9 @@ def history(credentials, pid):
                                    "Sorting": {"ColumnName": "CreatedOn", "Direction": "1"}},
                              timeout=(3, 6), allow_redirects=False)
             r.raise_for_status()
-            notes = r.json()["List"]
+            notes = r.json()["List"] or []
+            if not isinstance(notes, list):
+                raise ValueError("Invalid note list")
             for note in notes:
                 if str(note.get("RelatedProspectId", "")).lower() == pid.lower():
                     event = evidence(dict(note, EventName="Note"))

@@ -1,24 +1,66 @@
 function dsuEvidence(row, now) {
     const events = row.events || [];
     const feedback = events.filter(e => e.kind === 'Feedback');
-    const outbound = events.filter(e => e.kind === 'Outbound');
+    const calls = events.filter(e => ['Outbound','Inbound'].includes(e.kind));
+    const outbound = calls.filter(e => e.kind === 'Outbound');
     const latest = feedback[0];
     const junk = [row.stage, row.callStatus, latest?.outcome, latest?.status]
         .some(v => /^junk\b/i.test(v || ''));
     const start = Date.parse(row.created);
-    const times = outbound.map(e => Date.parse(e.at)).filter(t => t >= start && t <= now);
-    const timely = Math.min(...times) - start <= 86400000;
+    const at = e => Date.parse(e?.at);
+    const times = outbound.map(at).filter(t => t >= start && t <= now);
+    const firstDelay = Math.min(...times) - start;
+    const timely = firstDelay <= 86400000;
     const mature = now - start >= 86400000;
     const eligible = mature && row.complete && times.length === outbound.length;
-    const connected = events.some(e => ['Outbound','Inbound'].includes(e.kind) &&
-        /^(answered|connected|successfully connected)$/i.test(e.status));
+    const answered = e => /^(answered|connected|successfully connected)$/i.test(e.status);
+    const missed = e => /^(missed|not ?answered|no answer|ringing no answer|busy|unanswered)$/i.test(e.status);
+    const connected = calls.some(answered);
     const due = Date.parse(latest?.follow);
-    const overdue = !row.submitted && due < now && !events.some(e =>
-        ['Outbound','Inbound'].includes(e.kind) && Date.parse(e.at) >= due);
-    return {...row, events, junk, latest, feedback, outbound, connected, overdue, eligible, timely, mature,
-        hasNotes: !!(row.leadNote || events.some(e => e.note || e.reason)),
+    const overdue = !row.submitted && due < now && !calls.some(e =>
+        (e.kind === 'Outbound' || answered(e)) && at(e) >= due);
+    const callbacks = calls.filter(e => e.kind==='Inbound' && missed(e)).map(e=>{
+        const next = Math.min(...outbound.map(at).filter(t=>t>at(e)));
+        const wait = (Number.isFinite(next)?next:now)-at(e);
+        return {e, wait, pending:!Number.isFinite(next), late:wait>900000};
+    });
+    const short = calls.filter(e=>answered(e)&&Number.isFinite(e.seconds)&&e.seconds<30);
+    const noAnswer = e => /no answer|not connected|not ?answered|unreachable|busy/i.test(e.status);
+    const conflicts = new Map(), matched = new Set();
+    for(const f of feedback){
+        const near = calls.filter(e=>at(f)>=at(e)&&at(f)-at(e)<=900000)
+            .sort((a,b)=>at(b)-at(a))[0];
+        if(near) matched.add(near);
+        if(noAnswer(f) && near && answered(near)) conflicts.set(f,'Answered log with no-answer feedback');
+        else if(noAnswer(f) && (f.outcome||f.reason)) conflicts.set(f,'No-answer status with an outcome');
+        else if(near && missed(near) && (f.outcome||f.reason)) conflicts.set(f,'Missed call with a recorded outcome');
+    }
+    const closure = events.find(e=>e.kind==='Stage' && /^junk\b/i.test(e.outcome));
+    const cutoff = Number.isFinite(at(closure))?at(closure):now;
+    const unsupported = junk && row.complete && !calls.some(e=>answered(e)&&(!e.at||at(e)<=cutoff));
+    const interested = junk && events.some(e=>at(e)<=cutoff && (
+        (e.kind==='Feedback' && (/^interested$/i.test(e.outcome)||/ready to fill form/i.test(e.note))) ||
+        (e.kind==='Stage' && [e.status,e.outcome].some(s=>/^(interested|application expected)$/i.test(s)))));
+    const parent = feedback.some(e=>/parent|guardian/i.test(e.reason));
+    const transcripts = events.filter(e=>e.kind==='Transcript' && e.note);
+    const missingFeedback = row.complete && calls.some(e=>answered(e)&&!matched.has(e)&&now-at(e)>900000);
+    const mismatch = unsupported || conflicts.size>0;
+    const flags = [
+        unsupported && 'Junk without an answered call before closure',
+        ...new Set(conflicts.values()),
+        interested && 'Interest before Junk',
+        parent && 'Parent objection',
+        callbacks.length && `${callbacks.length} missed inbound`,
+        short.length && `${short.length} short answered`,
+        missingFeedback && 'Unmatched answered call',
+        eligible&&!timely && 'No outbound log within 24h',
+    ].filter(Boolean);
+    return {...row,events,junk,latest,feedback,outbound,connected,overdue,eligible,timely,mature,firstDelay,
+        calls,callbacks,short,conflicts,unsupported,interested,parent,transcripts,missingFeedback,mismatch,flags,
+        answeredOut:outbound.filter(answered).length,
+        hasNotes:!!(row.leadNote||events.some(e=>['Feedback','Note'].includes(e.kind)&&(e.note||e.reason))),
         agent:latest?.author || 'No feedback author',
-        review:junk && !feedback.some(e => e.reason || e.note) && !row.leadNote};
+        review:junk && !feedback.some(e=>e.reason||e.note) && !row.leadNote};
 }
 
 async function dsuIntelligence() {
@@ -61,6 +103,13 @@ async function dsuIntelligence() {
       #dsuLi .li-summary strong{display:block;font-size:21px}
       #dsuLi summary,#dsuLi a{cursor:pointer;color:#308bcd}
       #dsuLi .li-alert{border-left:3px solid #d99024;padding:4px 12px;margin:10px 0}
+      #dsuLi .li-queues{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin:12px 0}
+      #dsuLi .li-queue{cursor:pointer;border:1px solid var(--color-border);border-radius:9px;text-align:left;background:var(--color-bg-card);color:inherit;padding:10px;font:inherit}
+      #dsuLi .li-queue strong{font-size:17px;padding-right:10px;color:#2588d8}
+      #dsuLi .li-queue:hover,#dsuLi [aria-pressed=true]{border-color:#2588d8;background:rgba(37,136,216,.08)}
+      #dsuLi .li-event{padding:9px 0;border-bottom:1px solid var(--color-border)}
+      #dsuLi .li-note{white-space:pre-wrap;max-height:270px;overflow:auto;padding:6px 0}
+      #dsuLi .li-wrap details{min-width:260px}
       </style>
       <header><div><h2>Lead Intelligence</h2><p>DSU · Paid leads by creation date · Current outcomes · IST</p></div>
       <button class="btn btn-primary" id="liRefresh">Refresh report</button></header>
@@ -80,6 +129,47 @@ async function dsuIntelligence() {
             $('liStart').value=range.start < DSU_REPORT_INCEPTION ? DSU_REPORT_INCEPTION : range.start;
             $('liEnd').value=range.end;
         }
+    }
+    const auditKeys=['mismatch','unsupported','missed','waiting','delayed','interest','parent','short','unmatched','ncx'];
+    const elapsed=ms=>Number.isFinite(ms)&&ms>=0 ? Math.floor(ms/3600000)+'h '+Math.floor(ms/60000)%60+'m' : '—';
+    const leadLink=r=>`<a href="https://in21.leadsquared.com/LeadManagement/LeadDetails?LeadID=${encodeURIComponent(r.id)}" target="_blank" rel="noopener noreferrer">${h(r.id.slice(0,8))} ↗</a>`;
+    function timelineOf(r) {
+        return r.events.map(e=>{
+            const callback=r.callbacks.find(c=>c.e===e);
+            const duration=Number.isFinite(e.seconds)?`${e.seconds}s`:'';
+            const when=callback?` · ${callback.pending?'No later attempt seen':'Next attempt after'} ${elapsed(callback.wait)}`:'';
+            const meta=[e.status,e.outcome,duration,e.reason].filter(Boolean).map(h).join(' · ');
+            const text=e.note?`<div class="li-note">${h(e.note)}</div>`:'';
+            const transcript=e.kind==='Transcript'||e.kind==='Quality';
+            const nearby=transcript && r.feedback.find(f=>{
+                const lag=Date.parse(e.at)-Date.parse(f.at);
+                return lag>=0 && lag<=900000;
+            });
+            const comparison=nearby
+                ? `<p>Nearby feedback · ${stamp(nearby.at)} · ${h([nearby.status,nearby.outcome,nearby.reason,nearby.note].filter(Boolean).join(' · '))}</p>`
+                : '<p>No feedback in the preceding 15 minutes.</p>';
+            const remarks=transcript?`<details><summary>NCX ${h(e.kind)} · ${stamp(e.at)}</summary>${comparison}${text||'Text unavailable'}</details>`:text;
+            return `<div class="li-event"><b>${stamp(e.at)} · ${h(e.kind)} ${h(e.author)}</b><br>${meta}${when}${e.follow?' · Next '+stamp(e.follow):''}
+                ${r.conflicts.has(e)?`<div class="li-alert">${h(r.conflicts.get(e))}</div>`:''}${remarks}</div>`;
+        }).join('');
+    }
+    function auditPanel(rows, options) {
+        const callbacks=rows.flatMap(r=>r.callbacks);
+        const out=rows.flatMap(r=>r.outbound).length;
+        const answered=rows.reduce((a,r)=>a+r.answeredOut,0);
+        const cards=options.filter(o=>auditKeys.includes(o[0])).map(([key,label,test])=>
+            `<button class="li-queue" data-mode="${key}"><strong>${rows.filter(test).length}</strong>${label}</button>`).join('');
+        return `<h3>Call audit</h3>
+            <p>${answered} of ${out} outbound calls answered (${pct(answered,out)}) · ${callbacks.length} missed inbound calls · ${callbacks.filter(c=>c.pending).length} without a later outbound attempt · ${callbacks.filter(c=>c.late).length} waited over 15 min</p>
+            <div class="li-queues">${cards}</div>
+            <p>Each button counts leads. Feedback is compared with the nearest preceding call within 15 minutes. Missed calls use elapsed time to the next outbound attempt, including overnight. Short calls are answered calls under 30 seconds. Flags require review.</p>
+            ${callbacks.length?table('Missed inbound · IST|Lead|Program|Next outbound attempt|Wait',rows.flatMap(r=>r.callbacks.map(c=>[
+                stamp(c.e.at),leadLink(r),h(r.program),c.pending?'None seen':stamp(Date.parse(c.e.at)+c.wait),elapsed(c.wait)+(c.late?' · Review':'')
+            ]))):''}
+            <h3>Junk dispositions</h3>
+            ${table('Latest feedback reason|Leads|Mismatches|Previously interested',
+                [...group(rows.filter(r=>r.junk).map(r=>({...r,disposition:r.latest?.reason||'Check history'})),'disposition')]
+                .map(([reason,rs])=>[h(reason),rs.length,count(rs,'mismatch'),count(rs,'interested')]))}`;
     }
     function render() {
         const leads=data.leads.map(r=>dsuEvidence(r, Date.parse(data.asOf)));
@@ -109,6 +199,12 @@ async function dsuIntelligence() {
             ['timely','Within 24h',r=>r.eligible&&r.timely],['connected','Connected logs',r=>r.connected],
             ['notes','Notes or reasons',r=>r.hasNotes],['junk','Junk review',r=>r.junk],
             ['overdue','Follow-up due',r=>r.overdue],['late','No log within 24h',r=>r.eligible&&!r.timely],
+            ['mismatch','Disposition mismatch',r=>r.mismatch],['unsupported','Junk without answer',r=>r.unsupported],
+            ['missed','Missed inbound',r=>r.callbacks.length],['waiting','No callback seen',r=>r.callbacks.some(c=>c.pending)],
+            ['delayed','Wait over 15 min',r=>r.callbacks.some(c=>c.late)],
+            ['interest','Interest → Junk',r=>r.interested],['parent','Parent objection',r=>r.parent],
+            ['short','Short calls',r=>r.short.length],['unmatched','Unmatched calls',r=>r.missingFeedback],
+            ['ncx','NCX transcripts',r=>r.transcripts.length],
             ['missing','Junk without explanation',r=>r.review],['unknown','Incomplete history',r=>!r.complete],
             ['recovery','Application follow-up',r=>!r.submitted&&!r.junk&&/interest|application expected|started|initiated|incomplete/i.test([r.stage,r.application,r.latest?.outcome].join(' '))&&!/not interested/i.test([r.stage,r.latest?.outcome].join(' '))]];
         const rings=options.slice(1,7).map(([key,label,test],i)=>{
@@ -119,25 +215,28 @@ async function dsuIntelligence() {
             const label=h(p+' · '+s);
             if(!r.length&&cost) return [label+' — '+money(cost)+' with no attributed leads. Check form delivery and source mapping.'];
             const junk=count(r,'junk'), late=r.filter(x=>x.eligible&&!x.timely).length;
-            return [junk?label+' — review '+junk+' Junk dispositions before adjusting targeting.':'',
+            return [r.some(x=>x.parent)?label+' — review parental objections and prepare fee and housing information for interested families.':'',
+                    r.some(x=>x.interested)?label+' — check application progress and contact preferences before any recovery call.':'',
+                    r.some(x=>x.feedback.some(e=>/relocat/i.test(e.reason)))?label+' — check location targeting and make the campus location clear on the landing page.':'',
+                    junk?label+' — review '+junk+' Junk dispositions before adjusting targeting.':'',
                     late?label+' — verify '+late+' missing or late first calls with counselling.':''].filter(Boolean);
         });
         const details=rows.filter(options.find(o=>o[0]===mode)[2]).map(r=>{
             const feedback=r.feedback.find(e=>/^junk\b/i.test(e.outcome||e.status)&&(e.reason||e.note))
-                || r.feedback.find(e=>e.reason||e.note);
+                || r.feedback.find(e=>e.reason) || r.feedback.find(e=>e.note);
             const evidence=feedback||r.events.find(e=>e.note);
             const reason=feedback?.reason||feedback?.note||r.leadNote||evidence?.note;
-            const timeline=r.events.map(e=>`<p><b>${stamp(e.at)} · ${h(e.kind)} · ${h(e.author)}</b><br>${h([e.status,e.outcome,e.reason,e.note].filter(Boolean).join(' · ')||'No remarks')}${e.follow?' · Next '+stamp(e.follow):''}</p>`).join('');
-            return [`<a href="https://in21.leadsquared.com/LeadManagement/LeadDetails?LeadID=${encodeURIComponent(r.id)}" target="_blank" rel="noopener noreferrer">${h(r.id.slice(0,8))} ↗</a><small>${r.created?stamp(r.created):h(r.date)}</small>`,
+            const timeline=timelineOf(r);
+            return [`${leadLink(r)}<small>${r.created?stamp(r.created):h(r.date)}</small>`,
                 `${h(r.program)} · ${h(r.source)}<small class="li-wrap">${h(r.campaign)}</small>`,
                 `${h(r.stage||'Unknown')}${r.junk?' · Junk review':''}<small>${h(r.application||'No application status')}</small><small>${h(r.owner||'Owner unavailable')}</small>`,
-                `${r.outbound.length} outbound · ${r.feedback.length} feedback<small>${r.timely?'Within 24h':r.eligible?'No log within 24h':!r.mature&&r.created?'Window open':'Unverified'}</small>${h(r.latest?.outcome||r.latest?.status||r.callStatus||'')}`,
-                `<div class="li-wrap"><strong>${h(reason||(!r.complete?'History incomplete':r.junk?'No reason found':'No remarks found'))}</strong>
+                `${r.answeredOut}/${r.outbound.length} outbound answered · ${r.feedback.length} feedback<small>First attempt · ${elapsed(r.firstDelay)}</small><small>${r.timely?'Within 24h':r.eligible?'No log within 24h':!r.mature&&r.created?'Window open':'Unverified'}</small>${h(r.latest?.outcome||r.latest?.status||r.callStatus||'')}`,
+                `<div class="li-wrap">${r.flags.length?'<div class="li-alert">'+r.flags.map(h).join('<br>')+'</div>':''}<strong>${h(reason||(!r.complete?'History incomplete':r.junk?'No reason found':'No remarks found'))}</strong>
                 <small>${feedback?'Feedback · '+stamp(feedback.at)+' · '+h(feedback.author):reason?'Context only · verify disposition':''}</small>
                 ${feedback?.reason && feedback?.note?'<p>'+h(feedback.note)+'</p>':''}
                 ${!r.notesRead?'<small>Standalone notes incomplete</small>':''}
                 ${r.leadNote?'<p>Contact feedback · '+h(r.leadNote)+'</p>':''}
-                <details data-id="${h(r.id)}"><summary>Activity history (${r.events.length})</summary>${timeline||'No matching activity retrieved.'}</details></div>`,
+                <details data-id="${h(r.id)}" ${mode==='ncx'?'open':''}><summary>Activity history (${r.events.length})</summary>${timeline||'No matching activity retrieved.'}</details></div>`,
                 `${stamp(r.latest?.follow)}<small>${r.overdue?'Check callback':''}</small>${!r.complete?'History incomplete':''}`];
         });
         const opened=new Set([...body.querySelectorAll('details[open]')].map(d=>d.dataset.id));
@@ -147,6 +246,7 @@ async function dsuIntelligence() {
             ${n&&!calls(rows)?'<div class="li-alert">No outbound logs retrieved. Verify telephony coverage before evaluating response times. Feedback entries are counted separately.</div>':''}
             ${!n?'<div class="li-alert">No matching synced leads. Check filters and Sync Leads Now.</div>':''}
             ${count(rows,'complete')<n?'<div class="li-alert">Partial results. Counts show evidence retrieved so far. Refresh to retry missing histories.</div>':''}
+            ${auditPanel(rows,options)}
             <h3>Programs and channels</h3>
             ${table('Program|Source|Leads|Within 24h|Calls|Connected leads|Junk|Submitted|Spend|Cost / app',metrics.map(({p,s,cost,subset:r})=>{
                 const ready=r.filter(x=>x.eligible),apps=count(r,'submitted');
@@ -159,14 +259,15 @@ async function dsuIntelligence() {
                 return [h(p),a,data.targets[p]||'—',pct(a,data.targets[p])];
             }))}
             <h3>Lead review</h3><div class="li-controls"><select id="liMode" aria-label="Review queue">${options.map(([k,l,f])=>`<option value="${k}" ${mode===k?'selected':''}>${l} (${rows.filter(f).length})</option>`).join('')}</select></div>
-            <p>Junk review includes the stage, call status or latest feedback marked Junk. A Junk remark takes priority, then the most recent available feedback. Check the timeline before attributing a decision. Follow-up flags use the latest feedback date and later call logs. Recordings are not analysed.</p>
+            <p>Junk review includes the stage, call status or latest feedback marked Junk. The timeline shows earlier reasons and follow-ups. NCX feedback is paired by time proximity only. Check that it refers to the same call. Recordings are not analysed.</p>
             ${table('LSQ · Created|Acquisition|Stage · Owner|Call evidence|Reason and remarks|Follow-up',details)}
             <h3>Counselling by latest feedback author</h3>
-            ${table('Author|Leads|With notes or reasons|Check callback|Submitted',[...group(rows,'agent')].map(([a,r])=>[h(a),r.length,count(r,'hasNotes'),count(r,'overdue'),count(r,'submitted')]))}
+            ${table('Author|Leads|With notes or reasons|Check callback|Mismatch review|Missed inbound|Submitted',[...group(rows,'agent')].map(([a,r])=>[h(a),r.length,count(r,'hasNotes'),count(r,'overdue'),count(r,'mismatch'),r.flatMap(x=>x.callbacks).length,count(r,'submitted')]))}
             <h3>Campaign outcomes</h3>
             ${table('Campaign|Leads|Junk|Submitted',[...group(rows,'campaign')].map(([c,r])=>[h(c),r.length,count(r,'junk'),fraction(count(r,'submitted'),r.length)]))}
             <h3>Advertising and follow-up checks</h3>${tips.map(t=>`<p class="li-alert">${t}</p>`).join('')||'<p>Review application outcomes before changing budgets.</p>'}`;
-        body.querySelectorAll('details').forEach(d=>d.open=opened.has(d.dataset.id));
+        body.querySelectorAll('details[data-id]').forEach(d=>d.open=mode==='ncx'||opened.has(d.dataset.id));
+        body.querySelectorAll('[data-mode]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.mode===mode)));
         $('liMode').onchange=e=>{mode=e.target.value;render()};
         body.querySelectorAll('[data-mode]').forEach(el=>el.onclick=()=>{
             mode=el.dataset.mode;render();$('liMode').scrollIntoView({block:'center'});
