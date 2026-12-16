@@ -63,6 +63,18 @@ function dsuEvidence(row, now) {
         review:junk && !feedback.some(e=>e.reason||e.note) && !row.leadNote};
 }
 
+function dsuContactCsv(reason, contacts) {
+    const quote = input => {
+        const value = String(input ?? '').replace(/[\r\n\t]+/g,' ').trim();
+        const safe = /^[=+@-]/.test(value) ? "'" + value : value;
+        return '"' + safe.replace(/"/g,'""') + '"';
+    };
+    return '\uFEFF' + [
+        ['Lead name','Mobile number','Email ID','Program','Source','Reason recorded in LSQ'],
+        ...contacts.map(c=>[c.name,c.mobile,c.email,c.program,c.source,reason])
+    ].map(row=>row.map(quote).join(',')).join('\r\n');
+}
+
 async function dsuIntelligence() {
     const h = escapeHtml, root = $('reportContent'), account = selectedAccountId;
     const money = n => n == null ? '—' : '₹' + Math.round(n).toLocaleString('en-IN');
@@ -110,7 +122,20 @@ async function dsuIntelligence() {
       #dsuLi .li-event{padding:9px 0;border-bottom:1px solid var(--color-border)}
       #dsuLi .li-note{white-space:pre-wrap;max-height:270px;overflow:auto;padding:6px 0}
       #dsuLi .li-wrap details{min-width:260px}
+      #liContacts{margin:auto;width:min(920px,94vw);max-height:90vh;overflow:auto;color:inherit;background:var(--color-bg-page);padding:22px;border:1px solid var(--color-border);border-radius:16px;box-shadow:0 20px 80px #0003}
+      #liContacts::backdrop{background:rgba(10,24,45,.55)}
+      #liContacts .li-scroll{max-height:50vh}
+      #liContacts footer{display:flex;gap:10px;justify-content:flex-end;margin-top:18px}
+      #liContacts button[hidden]{display:none}
+      #dsuLi .li-reason{font:inherit;background:transparent;border:0;cursor:pointer;color:#247cca;text-decoration:underline;text-underline-offset:3px;text-align:left;white-space:normal}
+      .dark-mode #dsuLi .li-reason{color:#79bcff}
+      #dsuLi .li-reasons td:not(:first-child),#dsuLi .li-reasons th:not(:first-child){text-align:right}
       </style>
+      <dialog id="liContacts" aria-labelledby="liReason">
+        <header><h2 id="liReason"></h2><form method="dialog"><button class="btn" autofocus>Close</button></form></header>
+        <p id="liContactStatus" role="status"></p><div id="liPeople"></div>
+        <footer><button class="btn" id="liRetry" hidden>Retry</button><button class="btn btn-primary" id="liDownload" disabled>Download CSV</button></footer>
+      </dialog>
       <header><div><h2>Lead Intelligence</h2><p>DSU · Paid leads by creation date · Current outcomes · IST</p></div>
       <button class="btn btn-primary" id="liRefresh">Refresh report</button></header>
       <div class="li-controls">
@@ -153,7 +178,67 @@ async function dsuIntelligence() {
                 ${r.conflicts.has(e)?`<div class="li-alert">${h(r.conflicts.get(e))}</div>`:''}${remarks}</div>`;
         }).join('');
     }
-    function auditPanel(rows, options) {
+    let contactSession=0;
+    async function showContacts(reason, leads) {
+        const dialog=$('liContacts'), list=$('liPeople'), progress=$('liContactStatus');
+        const button=$('liDownload'), retry=$('liRetry');
+        const title=reason||'No reason recorded';
+        $('liReason').textContent=title;
+        button.disabled=true;
+        retry.hidden=true;
+        list.replaceChildren();
+        const session=++contactSession;
+        const active=()=>dialog.open && dialog.isConnected && session===contactSession && selectedAccountId===account;
+        const records=new Map();
+        dialog.onclose=()=>{
+            ++contactSession;
+            button.onclick=retry.onclick=null;
+            list.replaceChildren();
+            records.clear();
+        };
+        if(!dialog.open)dialog.showModal();
+        const contacts=[];
+        for(let i=0;i<leads.length;i+=6){
+            progress.textContent=`Checking LSQ contacts · ${i} of ${leads.length}`;
+            try{
+                const batch=await api('POST','/reports/dsu/intelligence/contacts',{
+                    reason,ids:leads.slice(i,i+6).map(r=>r.id)
+                });
+                if(!active())return;
+                for(const c of batch)records.set(c.id,c);
+            }catch{
+                if(!active())return;
+            }
+        }
+        list.innerHTML=table('Lead name|Mobile number|Email ID|Program|Source',leads.map(r=>{
+            const c=records.get(r.id);
+            if(!c||c.error)return [leadLink(r),'—',h(c?.error||'Unable to load contact'),h(r.program),h(r.source)];
+            contacts.push({...c,program:r.program,source:r.source});
+            return [h(c.name||'—'),h(c.mobile||'—'),h(c.email||'—'),h(r.program),h(r.source)];
+        }));
+        const failed=leads.length-contacts.length;
+        const missing=contacts.filter(c=>!c.email).length;
+        progress.textContent=`${contacts.length} of ${leads.length} contacts verified`+
+            (missing?` · ${missing} without email`:'')+
+            (failed?` · ${failed} unavailable. Only verified contacts are included.`:'');
+        retry.hidden=!failed;
+        retry.onclick=()=>showContacts(reason,leads);
+        button.disabled=!contacts.length;
+        button.textContent=`Download CSV (${contacts.length})`;
+        button.onclick=()=>{
+            const csv=dsuContactCsv(title,contacts);
+            const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+            const link=document.createElement('a');
+            link.href=url;
+            link.download='DSU-'+title.replace(/[^a-z0-9]+/gi,'-').slice(0,70)+'.csv';
+            dialog.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(()=>URL.revokeObjectURL(url),30000);
+        };
+    }
+    function auditPanel(rows, options, reasons) {
+        const totalJunk=count(rows,'junk');
         const callbacks=rows.flatMap(r=>r.callbacks);
         const out=rows.flatMap(r=>r.outbound).length;
         const answered=rows.reduce((a,r)=>a+r.answeredOut,0);
@@ -166,10 +251,13 @@ async function dsuIntelligence() {
             ${callbacks.length?table('Missed inbound · IST|Lead|Program|Next outbound attempt|Wait',rows.flatMap(r=>r.callbacks.map(c=>[
                 stamp(c.e.at),leadLink(r),h(r.program),c.pending?'None seen':stamp(Date.parse(c.e.at)+c.wait),elapsed(c.wait)+(c.late?' · Review':'')
             ]))):''}
-            <h3>Junk dispositions</h3>
-            ${table('Latest feedback reason|Leads|Mismatches|Previously interested',
-                [...group(rows.filter(r=>r.junk).map(r=>({...r,disposition:r.latest?.reason||'Check history'})),'disposition')]
-                .map(([reason,rs])=>[h(reason),rs.length,count(rs,'mismatch'),count(rs,'interested')]))}`;
+            <h3>Actual Junk disposition reasons</h3>
+            <p>${totalJunk} Junk leads in this selection. Select a reason to view contacts and download a CSV.</p>
+            <div class="li-reasons">${table('Reason recorded in LSQ|Count|Percentage',
+                reasons.map(([reason,rs],index)=>[
+                    `<button type="button" class="li-reason" data-reason="${index}">${h(reason||'No reason recorded')}</button>`,
+                    rs.length,pct(rs.length,totalJunk)]))}</div>
+            ${rows.some(r=>!r.complete)?'<p>Results are provisional while activity histories are incomplete.</p>':''}`;
     }
     function render() {
         const leads=data.leads.map(r=>dsuEvidence(r, Date.parse(data.asOf)));
@@ -239,6 +327,8 @@ async function dsuIntelligence() {
                 <details data-id="${h(r.id)}" ${mode==='ncx'?'open':''}><summary>Activity history (${r.events.length})</summary>${timeline||'No matching activity retrieved.'}</details></div>`,
                 `${stamp(r.latest?.follow)}<small>${r.overdue?'Check callback':''}</small>${!r.complete?'History incomplete':''}`];
         });
+        const reasons=[...group(rows.filter(r=>r.junk).map(r=>({...r,disposition:r.latest?.reason||''})),'disposition')]
+            .sort((a,b)=>b[1].length-a[1].length||a[0].localeCompare(b[0]));
         const opened=new Set([...body.querySelectorAll('details[open]')].map(d=>d.dataset.id));
         body.innerHTML=`<div class="li-summary">${[['Paid leads',n],['Applications',submitted],['Spend',money(total)],['Cost per lead',money(n&&total!=null?total/n:null)],['Cost per application',money(submitted&&total!=null?total/submitted:null)],['Outbound logs',calls(rows)]].map(([k,v])=>`<div>${k}<strong>${v}</strong></div>`).join('')}</div>
             <div class="li-rings">${rings}</div>
@@ -246,7 +336,7 @@ async function dsuIntelligence() {
             ${n&&!calls(rows)?'<div class="li-alert">No outbound logs retrieved. Verify telephony coverage before evaluating response times. Feedback entries are counted separately.</div>':''}
             ${!n?'<div class="li-alert">No matching synced leads. Check filters and Sync Leads Now.</div>':''}
             ${count(rows,'complete')<n?'<div class="li-alert">Partial results. Counts show evidence retrieved so far. Refresh to retry missing histories.</div>':''}
-            ${auditPanel(rows,options)}
+            ${auditPanel(rows,options,reasons)}
             <h3>Programs and channels</h3>
             ${table('Program|Source|Leads|Within 24h|Calls|Connected leads|Junk|Submitted|Spend|Cost / app',metrics.map(({p,s,cost,subset:r})=>{
                 const ready=r.filter(x=>x.eligible),apps=count(r,'submitted');
@@ -268,6 +358,7 @@ async function dsuIntelligence() {
             <h3>Advertising and follow-up checks</h3>${tips.map(t=>`<p class="li-alert">${t}</p>`).join('')||'<p>Review application outcomes before changing budgets.</p>'}`;
         body.querySelectorAll('details[data-id]').forEach(d=>d.open=mode==='ncx'||opened.has(d.dataset.id));
         body.querySelectorAll('[data-mode]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.mode===mode)));
+        body.querySelectorAll('[data-reason]').forEach(el=>el.onclick=()=>showContacts(...reasons[Number(el.dataset.reason)]));
         $('liMode').onchange=e=>{mode=e.target.value;render()};
         body.querySelectorAll('[data-mode]').forEach(el=>el.onclick=()=>{
             mode=el.dataset.mode;render();$('liMode').scrollIntoView({block:'center'});

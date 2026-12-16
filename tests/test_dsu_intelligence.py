@@ -12,6 +12,20 @@ from backend.services import dsu_intelligence as li
 
 
 class DsuIntelligence(TestCase):
+    @patch.object(li, 'history')
+    def test_contacts_only_for_verified_matching_junk(self, history):
+        contact = li.contact_fields(dict(FirstName='Test', LastName='Lead', Phone='00123',
+                                         EmailAddress='test@example.org'))
+        self.assertEqual(contact, dict(name='Test Lead', mobile='00123', email='test@example.org'))
+        record = dict(stage='Junk', complete=True, contact=contact,
+                      events=[dict(kind='Feedback', reason='By Mistake Enquired')])
+        history.return_value = record
+        self.assertEqual(li._review_contact(None, 'a', 'By Mistake Enquired'), dict(id='a', **contact))
+        self.assertNotIn('email', li._review_contact(None, 'a', 'Other'))
+        for change in [dict(complete=False), dict(stage='Interested')]:
+            history.return_value = {**record, **change}
+            self.assertNotIn('mobile', li._review_contact(None, 'a', 'By Mistake Enquired'))
+
     def test_dsu_phone_payload_uses_original_utc_time(self):
         for code, kind in [('22', 'Outbound'), (21, 'Inbound')]:
             event = li.evidence({'EventCode': code, 'CreatedOn': '2026-12-14 19:00:00',

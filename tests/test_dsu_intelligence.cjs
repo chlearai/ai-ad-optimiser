@@ -39,3 +39,13 @@ const lost=assess({...row,events:[{...feedback,reason:'Parents/Guardian did not 
 assert.ok(lost.parent && lost.transcripts.length===1);
 assert.equal(assess({...row,events:[{kind:'Quality',note:'Example'}]},now).hasNotes,false);
 console.log('DSU disposition, callback, duration and NCX checks passed');
+const exportCsv = new Function(src+'\nreturn dsuContactCsv;')();
+const csv = exportCsv('By Mistake Enquired', [
+    {name:'Lee, "Test"',email:'test@example.org',mobile:'00123'},
+    {name:'=1+2',email:null,mobile:'+919999999999'}
+]);
+assert.ok(csv.startsWith('\uFEFF'));
+assert.equal(csv.split('\r\n').length,3);
+assert.ok(csv.includes('"Lee, ""Test"""'));
+assert.ok(csv.includes("'=1+2") && csv.includes("'+919999999999"));
+assert.ok(csv.includes('test@example.org') && csv.includes('By Mistake Enquired'));

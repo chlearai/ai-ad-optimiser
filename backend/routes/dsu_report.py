@@ -56,6 +56,18 @@ def dsu_history(batch: DsuAuditBatch, account=Depends(_intelligence_access), db=
         raise HTTPException(400, "Select up to six DSU leads.")
     return audit(db, account, batch.ids)
 
+
+class DsuContactBatch(DsuAuditBatch):
+    reason: str
+
+
+@router.post("/dsu/intelligence/contacts")
+def dsu_contacts(batch: DsuContactBatch, account=Depends(_intelligence_access), db=Depends(get_db)):
+    from backend.services.dsu_intelligence import audit
+    if not 1 <= len(batch.ids) <= 6 or any(len(pid) > 80 for pid in batch.ids) or len(batch.reason) > 1610:
+        raise HTTPException(400, "Invalid DSU contact selection.")
+    return audit(db, account, batch.ids, contact_reason=batch.reason)
+
 # Inception and GST transition dates for DSU
 DSU_INCEPTION = DSU_SEASON_START
 DSU_GST_TRANSITION = "2026-06-19"

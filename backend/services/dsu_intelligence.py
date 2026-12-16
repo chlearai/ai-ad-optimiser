@@ -168,7 +168,15 @@ def evidence(activity):
                 note=" · ".join(filter(None, remarks)), follow=follow.isoformat() if follow else None)
 
 
-def history(credentials, pid):
+def contact_fields(lead):
+    def value(key):
+        return str(lead.get(key) or "").strip()
+    name = " ".join(filter(None, (value("FirstName"), value("LastName"))))
+    return dict(name=name or value("ProspectName"), mobile=value("Mobile") or value("Phone"),
+                email=value("EmailAddress"))
+
+
+def history(credentials, pid, *, include_contact=False):
     key, secret, base = credentials
     result = dict(id=pid, complete=False, events=[], profile=False)
     if not (key and secret and base and urlparse(base).scheme == "https"
@@ -183,6 +191,8 @@ def history(credentials, pid):
             r.raise_for_status()
             lead = r.json()[0]
             if str(lead.get("ProspectID", "")).lower() == pid.lower():
+                if include_contact:
+                    result["contact"] = contact_fields(lead)
                 stage = clean(lead.get("ProspectStage") or lead.get("Stage") or lead.get("mx_Student_Stage"))
                 result.update(profile=bool(stage), stage=stage, owner=clean(lead.get("OwnerIdName") or lead.get("OwnerName")),
                               callStatus=clean(lead.get("mx_Call_Status")), leadNote=clean(lead.get("mx_Call_Feedback")))
@@ -243,11 +253,26 @@ def history(credentials, pid):
     return result
 
 
-def audit(db, account, ids):
+def _review_contact(credentials, pid, reason):
+    result = history(credentials, pid, include_contact=True)
+    if not result.get("contact") or not result["complete"]:
+        return dict(id=pid, error="Could not verify LSQ contact")
+    feedback = [e for e in result["events"] if e["kind"] == "Feedback"]
+    latest = feedback[0] if feedback else {}
+    junk = any(re.match(r"^junk\b", value or "", re.I) for value in (
+        result.get("stage"), result.get("callStatus"), latest.get("outcome"), latest.get("status")))
+    if not junk or latest.get("reason", "") != reason:
+        return dict(id=pid, error="Disposition changed. Refresh the report.")
+    return dict(id=pid, **result["contact"])
+
+
+def audit(db, account, ids, *, contact_reason=None):
     rows = db.query(LeadSquaredLead).filter(
         LeadSquaredLead.account_id == 1, LeadSquaredLead.prospect_id.in_(ids),
         LeadSquaredLead.created_on >= dsu.DSU_SEASON_START).all()
     allowed = {r.prospect_id for r in rows if paid(r)}
     credentials = _get_lsq_credentials(account)
     with ThreadPoolExecutor(max_workers=3) as pool:
+        if contact_reason is not None:
+            return list(pool.map(lambda pid: _review_contact(credentials, pid, contact_reason), sorted(allowed)))
         return list(pool.map(lambda pid: history(credentials, pid), sorted(allowed)))
