@@ -124,7 +124,7 @@ def evidence(activity):
     f = unpack(activity)
     name = str(f.get("EventName") or "").lower().strip()
     codes = {"21": "Inbound", "22": "Outbound", "210": "Feedback",
-             "262": "Quality", "263": "Transcript", "3002": "Stage"}
+             "262": "Quality", "263": "Transcript", "3001": "Assignment", "3002": "Stage"}
     kind = codes.get(str(f.get("EventCode")))
     name = name.removesuffix(" activity")
     if kind is None and name == "call feedback":
@@ -155,6 +155,9 @@ def evidence(activity):
         duration = str(f.get("Duration") if f.get("Duration") is not None else f.get("mx_Custom_3"))
         if re.fullmatch(r"\d{1,7}", duration):
             seconds = int(duration)
+    elif kind == "Assignment":
+        status = clean(str(f.get("CurrentOwner") or "").split(" (")[0])
+        remarks = []
     elif kind == "Stage":
         status, outcome = clean(f.get("PreviousStage")), clean(f.get("CurrentStage"))
         remarks = [clean(f.get("Comment"))]
