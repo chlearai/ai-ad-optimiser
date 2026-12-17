@@ -26,11 +26,11 @@ function dsuEvidence(row, now) {
     });
     const short = calls.filter(e=>answered(e)&&Number.isFinite(e.seconds)&&e.seconds<30);
     const noAnswer = e => /no answer|not connected|not ?answered|unreachable|busy/i.test(e.status);
-    const conflicts = new Map(), matched = new Set();
+    const conflicts = new Map(), matched = new Set(), paired = new Map();
     for(const f of feedback){
         const near = calls.filter(e=>at(f)>=at(e)&&at(f)-at(e)<=900000)
             .sort((a,b)=>at(b)-at(a))[0];
-        if(near) matched.add(near);
+        if(near){matched.add(near);paired.set(f,near)}
         if(noAnswer(f) && near && answered(near)) conflicts.set(f,'Answered log with no-answer feedback');
         else if(noAnswer(f) && (f.outcome||f.reason)) conflicts.set(f,'No-answer status with an outcome');
         else if(near && missed(near) && (f.outcome||f.reason)) conflicts.set(f,'Missed call with a recorded outcome');
@@ -43,7 +43,8 @@ function dsuEvidence(row, now) {
         (e.kind==='Stage' && [e.status,e.outcome].some(s=>/^(interested|application expected)$/i.test(s)))));
     const parent = feedback.some(e=>/parent|guardian/i.test(e.reason));
     const transcripts = events.filter(e=>e.kind==='Transcript' && e.note);
-    const missingFeedback = row.complete && calls.some(e=>answered(e)&&!matched.has(e)&&now-at(e)>900000);
+    const unmatched = calls.filter(e=>answered(e)&&!matched.has(e)&&now-at(e)>900000);
+    const missingFeedback = row.complete && unmatched.length>0;
     const mismatch = unsupported || conflicts.size>0;
     const flags = [
         unsupported && 'Junk without an answered call before closure',
@@ -56,11 +57,88 @@ function dsuEvidence(row, now) {
         eligible&&!timely && 'No outbound log within 24h',
     ].filter(Boolean);
     return {...row,events,junk,latest,feedback,outbound,connected,overdue,eligible,timely,mature,firstDelay,
-        calls,callbacks,short,conflicts,unsupported,interested,parent,transcripts,missingFeedback,mismatch,flags,
+        calls,callbacks,short,conflicts,paired,unmatched,unsupported,interested,parent,transcripts,missingFeedback,mismatch,flags,
         answeredOut:outbound.filter(answered).length,
         hasNotes:!!(row.leadNote||events.some(e=>['Feedback','Note'].includes(e.kind)&&(e.note||e.reason))),
         agent:latest?.author || 'No feedback author',
         review:junk && !feedback.some(e=>e.reason||e.note) && !row.leadNote};
+}
+
+// Filter evidence by the selected exception. Multiple events stay in the
+// same order across cells so each student occupies exactly one row.
+function dsuClientFields(r,layout,now,fmt,elapsed){
+    const missing=r.complete?'Not Recorded':'History Incomplete';
+    const at=e=>Date.parse(e?.at);
+    const time=e=>fmt(e?.at)||missing;
+    const lines=(events,get)=>events.map(e=>String(get(e)||missing).replace(/[\r\n]+/g,' ')).join('\n')||missing;
+    const clock=seconds=>Number.isFinite(seconds)?
+        [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,'0')).join(':'):missing;
+    const status=e=>e?.outcome||e?.status;
+    const connected=r.calls.filter(e=>/^(answered|connected|successfully connected)$/i.test(e.status));
+    const stage=r.events.find(e=>e.kind==='Stage');
+    const first=r.outbound.find(e=>at(e)===Date.parse(r.created)+r.firstDelay);
+    const feedback=r.feedback.find(e=>e.note);
+    const junk=r.events.find(e=>e.kind==='Stage'&&/^junk\b/i.test(e.outcome));
+    const interest=r.events.find(e=>at(e)<=(junk?at(junk):now)&&(
+        (e.kind==='Feedback'&&(/^interested$/i.test(e.outcome)||/ready to fill form/i.test(e.note)))||
+        (e.kind==='Stage'&&[e.status,e.outcome].some(s=>/^(interested|application expected)$/i.test(s)))));
+    const day=t=>new Date(t+19800000).toISOString().slice(0,10);
+    const submitted=r.submitted?r.submittedDate:null;
+    const submittedDay=/^\d{4}-\d{2}-\d{2}$/.test(submitted)?submitted:
+        Number.isFinite(Date.parse(submitted))&&/^\d{4}-/.test(submitted)?day(Date.parse(submitted)):null;
+    const createdDay=Number.isFinite(Date.parse(r.created))?day(Date.parse(r.created)):r.date;
+    const days=(Date.parse(submittedDay)-Date.parse(createdDay))/86400000;
+    const result={
+        first:time(first),firstStatus:first?.status,previous:stage?.status,changed:time(stage),
+        junkDate:time(junk),junkNote:r.latest?.note||r.leadNote||missing,latestNote:feedback?.note||r.leadNote||missing,
+        lastCall:time(r.calls[0]),lastConnected:time(connected[0]),
+        unanswered:r.outbound.filter(e=>/^(missed|not ?answered|no answer|ringing no answer|busy|unanswered)$/i.test(e.status)).length,
+        submittedDate:submittedDay||submitted,days:days>=0?days:null,
+        overdue:r.overdue?elapsed(now-Date.parse(r.latest.follow)):null,
+        interestDate:time(interest),interestNote:interest?.note||interest?.outcome,
+        availability:r.review?'No explanation recorded':'No matching feedback within 15 min',
+        eventCount:r.events.length,lastEvent:time(r.events[0]),
+        issues:[!r.complete&&'History Incomplete',!r.profile&&'Profile unavailable',!r.notesRead&&'Notes incomplete'].filter(Boolean).join(', ')
+    };
+    if(!r.complete){
+        for(const key of ['attempts','connected','answered','unanswered','inbound','missed','talk','first','delay'])
+            result[key]=missing;
+    }else if(!first&&r.created&&!r.outbound.length){
+        result.delay=elapsed(now-Date.parse(r.created))+' elapsed';
+    }
+    if(layout==='audit-notes'||layout==='audit-parent'){
+        const notes=r.events.filter(e=>layout==='audit-parent'?e.kind==='Feedback'&&/parent|guardian/i.test(e.reason):
+            ['Feedback','Note'].includes(e.kind)&&(e.note||e.reason));
+        Object.assign(result,{feedbackDate:lines(notes,time),author:lines(notes,e=>e.author),
+            disposition:lines(notes,status),objection:lines(notes,e=>e.reason),
+            note:notes.length?lines(notes,e=>[e.note,layout==='audit-notes'&&e.reason].filter(Boolean).join(' · ')):r.leadNote});
+    }
+    if(['audit-waiting','audit-delayed','audit-missed'].includes(layout)){
+        const list=r.callbacks.filter(c=>layout==='audit-waiting'?c.pending:layout==='audit-delayed'?c.late:true);
+        Object.assign(result,{missedDate:lines(list,c=>time(c.e)),callback:lines(list,c=>c.pending?'No callback recorded':fmt(at(c.e)+c.wait)),
+            wait:lines(list,c=>elapsed(c.wait)+(c.pending?' elapsed':'')),elapsed:lines(list,c=>elapsed(c.wait))});
+    }
+    if(layout==='audit-mismatch'){
+        const rows=[...r.conflicts].map(([f,reason])=>({f,reason,call:r.paired.get(f)}));
+        if(r.unsupported)rows.push({f:r.latest,reason:'Junk without an answered call before closure'});
+        Object.assign(result,{callDate:lines(rows,x=>time(x.call)),callStatus:lines(rows,x=>x.call?.status),
+            duration:lines(rows,x=>clock(x.call?.seconds)),disposition:lines(rows,x=>[status(x.f),x.f?.reason].filter(Boolean).join(' · ')||r.stage),
+            note:lines(rows,x=>x.f?.note),mismatch:lines(rows,x=>x.reason)});
+    }
+    if(['audit-short','audit-unmatched','audit-ncx'].includes(layout)){
+        const events=layout==='audit-ncx'?r.transcripts:layout==='audit-short'?r.short:r.unmatched;
+        // Keep time-based associations labelled and leave ambiguous matches blank.
+        function call(e){
+            if(e.kind!=='Transcript')return e;
+            const candidates=connected.filter(c=>at(e)>=at(c)&&at(e)-at(c)<=900000);
+            return candidates.length===1?candidates[0]:null;
+        }
+        const related=e=>r.feedback.find(f=>call(e)&&r.paired.get(f)===call(e));
+        Object.assign(result,{callDate:lines(events,e=>call(e)&&time(call(e))+(e.kind==='Transcript'?' (time match only)':'')),duration:lines(events,e=>clock(call(e)?.seconds)),
+            transcript:lines(events,e=>time(e)+' · '+e.note),shortCount:r.short.length,
+            disposition:lines(events,e=>status(related(e))),note:lines(events,e=>related(e)?.note)});
+    }
+    return result;
 }
 
 function dsuContactCsv(reason, contacts) {
@@ -360,7 +438,8 @@ async function dsuIntelligence() {
                 <div>${legend.join('')}</div></div></article>`;
         }).join('');
     }
-    async function downloadExcel(visible,button){
+    async function downloadExcel(visible,button,detailed=false){
+        const layout=detailed?'detailed':graph==='audit'?(mode==='all'?'all':'audit-'+mode):graph;
         const fmt=t=>t?new Date(t).toLocaleString('en-GB',{timeZone:'Asia/Kolkata',hour12:false}):'';
         const windowName=dsuCharts(visible).find(c=>c.key==='timing').read;
         const records=visible.map(r=>{
@@ -379,15 +458,18 @@ async function dsuIntelligence() {
                 remarks:[r.leadNote,...notes.map(e=>[fmt(e.at),e.author,e.reason,e.note].filter(Boolean).join(' · '))].filter(Boolean).join('\n'),
                 flags:[...r.flags,r.overdue&&'Follow-up due',r.review&&'Junk without explanation',
                     r.callbacks.some(c=>c.pending)&&'No callback seen',r.callbacks.some(c=>c.late)&&'Callback wait over 15 min'].filter(Boolean).join('\n'),
-                follow:fmt(r.latest?.follow),application:r.application,submitted:r.submitted?'Yes':'No',coverage:issues.join(', ')||'Complete'};
+                follow:fmt(r.latest?.follow),application:r.application,submitted:r.submitted?'Yes':'No',coverage:issues.join(', ')||'Complete',
+                ...(!detailed&&dsuClientFields(r,layout,Date.parse(data.asOf),fmt,elapsed))};
         });
-        const slug=[...selection.values(),$('liMode').selectedOptions[0]?.textContent.replace(/ \(\d+\)$/,'')]
-            .filter((s,i,a)=>s&&a.indexOf(s)===i).join('_').replace(/[^a-zA-Z0-9]+/g,'_').slice(0,110);
+        const prefix={reason:'Junk',application:'Applications',timing:'First_Attempt',stage:'Stage',connection:'Connectivity'};
+        const category=$('liMode').selectedOptions[0]?.textContent.replace(/ \(\d+\)$/,'');
+        const slug=[detailed&&'Detailed_Audit',prefix[graph],...selection.values(),category]
+            .filter((s,i,a)=>s&&a.indexOf(s)===i).join('_').replace(/B\.Tech/g,'BTech').replace(/[^a-zA-Z0-9]+/g,'_').slice(0,110);
         const day=new Date().toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'Asia/Kolkata'}).replaceAll(' ','-');
         const label=button.textContent;
         button.disabled=true;button.textContent='Preparing Excel…';
         try{
-            const res=await fetch(API+'/reports/dsu/intelligence/excel',{method:'POST',
+            const res=await fetch(API+'/reports/dsu/intelligence/excel?layout='+encodeURIComponent(layout),{method:'POST',
                 headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(records)});
             if(!res.ok)throw Error((await res.json().catch(()=>({}))).detail||'Excel download failed. Please retry.');
             const link=document.createElement('a');
@@ -436,6 +518,7 @@ async function dsuIntelligence() {
         $('liBack').onclick=()=>view.scrollIntoView({block:'start'});
         $('liAll').onclick=()=>{mode='all';graph=[...selection.keys()].at(-1)||'all';render();jump()};
         $('liExport').onclick=e=>downloadExcel(visible,e.currentTarget);
+        $('liDetailed').onclick=e=>downloadExcel(visible,e.currentTarget,true);
     }
     function render() {
         $('liTip').hidden=true;
@@ -542,7 +625,8 @@ async function dsuIntelligence() {
             }))}
             <div id="liList"><h3>All Leads · ${visible.length} of ${leads.length}</h3>
             <div class="li-actions">${chips}<button id="liBack" class="btn btn-secondary">Back to Dashboard</button>
-            <button class="btn btn-secondary" data-clear>Clear All Filters</button></div>
+            <button class="btn btn-secondary" data-clear>Clear All Filters</button>
+            <button type="button" class="btn btn-secondary" id="liDetailed" style="margin-left:auto" title="Internal report with all 29 columns for the selected leads" ${visible.length&&!loading?'':'disabled'}>Download Detailed Audit</button></div>
             <div class="li-pick">
                 <label>Graph<select id="liGraph">${[['all','All Leads'],...chartDefs.map(c=>[c.key,c.title]),['audit','Call Audit & Exceptions']].map(([k,l])=>`<option value="${k}" ${graph===k?'selected':''}>${h(l)}</option>`).join('')}</select></label>
                 <label>Category<select id="liMode" ${graph==='all'?'disabled':''}>${categories.map(([k,l,n])=>`<option value="${h(k)}" ${category===k?'selected':''}>${h(l)} (${n})</option>`).join('')}</select></label>

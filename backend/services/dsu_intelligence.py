@@ -199,6 +199,10 @@ def history(credentials, pid, *, include_contact=False):
                 stage = clean(lead.get("ProspectStage") or lead.get("Stage") or lead.get("mx_Student_Stage"))
                 result.update(profile=bool(stage), stage=stage, owner=clean(lead.get("OwnerIdName") or lead.get("OwnerName")),
                               callStatus=clean(lead.get("mx_Call_Status")), leadNote=clean(lead.get("mx_Call_Feedback")))
+                submitted_at = str(lead.get("mx_Application_Submitted_Date") or "").strip()
+                if submitted_at:
+                    submitted = instant(submitted_at)
+                    result["submittedDate"] = submitted.isoformat() if submitted else clean(submitted_at)
                 if lead.get("mx_Application_Status"):
                     status = clean(lead["mx_Application_Status"])
                     result.update(application=status, submitted=status.lower() in dsu.APPLICATION_SUBMITTED_STATUSES)

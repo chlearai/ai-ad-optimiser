@@ -69,9 +69,9 @@ def dsu_contacts(batch: DsuContactBatch, account=Depends(_intelligence_access), 
     return audit(db, account, batch.ids, contact_reason=batch.reason)
 
 @router.post("/dsu/intelligence/excel")
-def dsu_excel(rows: list[dict], account=Depends(_intelligence_access), db=Depends(get_db)):
+def dsu_excel(rows: list[dict], layout: str = 'detailed', account=Depends(_intelligence_access), db=Depends(get_db)):
     from backend.services.dsu_lead_excel import export
-    return Response(export(db, account, rows),
+    return Response(export(db, account, rows, layout),
                     media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Cache-Control": "private, no-store",
                              "Content-Disposition": 'attachment; filename="DSU_Leads.xlsx"'})

@@ -3,6 +3,24 @@ const fs = require('node:fs');
 const path = require('node:path');
 const src = fs.readFileSync(path.join(__dirname,'../frontend/static/dsu-intelligence.js'),'utf8');
 const assess = new Function(src+'\nreturn dsuEvidence;')();
+const fields = new Function(src+'\nreturn dsuClientFields;')();
+{
+  const asOf=Date.parse('2026-12-17T09:00:00Z');
+  const record=assess({complete:true,created:'2026-12-14T20:00:00Z',submitted:true,
+    submittedDate:'2026-12-16',events:[
+      {kind:'Inbound',status:'Missed',at:'2026-12-17T08:45:00Z'},
+      {kind:'Feedback',status:'No Answer',at:'2026-12-17T08:31:00Z'},
+      {kind:'Outbound',status:'Answered',seconds:24,at:'2026-12-17T08:30:00Z'},
+      {kind:'Inbound',status:'Missed',at:'2026-12-17T08:00:00Z'}
+    ]},asOf);
+  const read=layout=>fields(record,layout,asOf,t=>t?new Date(t).toISOString():'',ms=>ms/60000+' min');
+  assert.equal(read('application').days,1);
+  assert.equal(read('audit-waiting').elapsed,'15 min');
+  assert.equal(read('audit-delayed').wait,'30 min');
+  assert.equal(read('audit-mismatch').callStatus,'Answered');
+  assert.equal(read('audit-short').duration,'00:00:24');
+  assert.equal(read('audit-missed').callback,'No callback recorded\n2026-12-17T08:30:00.000Z');
+}
 const charts = new Function(src+'\nreturn dsuCharts;')();
 const sample = [
   {source:'Meta',junk:true,latest:{reason:'By Mistake Enquired'},complete:true,outbound:[],mature:true},
