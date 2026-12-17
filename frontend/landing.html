@@ -1138,6 +1138,11 @@
 
         function updateUI(user) {
             if (user) {
+                if (new URLSearchParams(location.search).get('report') === 'dsu-leads' &&
+                    (user.access_insightdesk || ['admin','superadmin'].includes(user.role))) {
+                    window.location.replace('/insightdesk?report=dsu-leads');
+                    return;
+                }
                 if ($('userInfo')) $('userInfo').textContent = user.email || 'Logged in Profile';
                 if ($('loginBtn')) $('loginBtn').classList.add('hidden');
                 if ($('logoutBtn')) $('logoutBtn').classList.remove('hidden');

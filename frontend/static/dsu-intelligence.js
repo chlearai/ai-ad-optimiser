@@ -75,6 +75,40 @@ function dsuContactCsv(reason, contacts) {
     ].map(row=>row.map(quote).join(',')).join('\r\n');
 }
 
+function dsuCharts(rows) {
+    const muted='#9baebb', green='#11947a', amber='#df9237', blue='#3073ce', red='#cd4258';
+    const unknown='History incomplete';
+    function timing(r) {
+        if (!r.complete || !r.created || (r.outbound.length && !Number.isFinite(r.firstDelay))) return unknown;
+        if (!r.outbound.length) return r.mature?'No attempt >24h':'Window open';
+        return r.timely?'Within 24h':r.firstDelay<=172800000?'Over 24–48h':'Over 48h';
+    }
+    const charts=[
+        ['source','Paid lead source',r=>r.source,{'Google':blue,'Meta':'#8753b5'}],
+        ['timing','First outbound attempt',timing,{'Within 24h':green,'Over 24–48h':'#edb331','Over 48h':'#e87c30','No attempt >24h':red,'Window open':muted}],
+        ['stage','Current LSQ stage',r=>r.stage||'Unknown',{'Junk':'#d14a61','Not Connected':amber,'New':'#3173cf','Cold YTD':'#8761ac','Academic Counsellor Verified':green,'New Admin':'#8b9cac'}],
+        ['reason','Junk disposition reasons',r=>r.junk?(r.latest?.reason||'No reason recorded'):null,
+            {'Parents/Guardian did not Agree':'#c33f59','By Mistake Enquired':'#e78532','Taking Admission Somewhere Else':'#3673c5','Not Ready to Relocate to Bangalore':'#8951b5'}],
+        ['connection','Call connectivity',r=>r.connected?'Answered':!r.complete?unknown:r.outbound.length?'No answer':'No outbound log',
+            {'Answered':green,'No answer':amber,'No outbound log':muted}],
+        ['application','Submitted applications',r=>r.submitted?r.program:null,{'B.Tech':'#2773bc','BCA':'#0f9387','School of Law':'#9864c0'}]
+    ];
+    return charts.map(([key,title,read,palette])=>{
+        const counts=new Map(Object.keys(palette).map(k=>[k,0]));
+        let total=0;
+        for(const r of rows){
+            const label=read(r);
+            if(label==null)continue;
+            counts.set(label,(counts.get(label)||0)+1);
+            total++;
+        }
+        const parts=Array.from(counts,([label,value],i)=>({
+            label,value,color:Object.hasOwn(palette,label)?palette[label]:`hsl(${(i*137+19)%360} 50% 45%)`
+        }));
+        return {key,title,read,total,parts};
+    });
+}
+
 async function dsuIntelligence() {
     const h = escapeHtml, root = $('reportContent'), account = selectedAccountId;
     const money = n => n == null ? '—' : '₹' + Math.round(n).toLocaleString('en-IN');
@@ -107,10 +141,27 @@ async function dsuIntelligence() {
       #dsuLi td,#dsuLi th{padding:11px;text-align:left;vertical-align:top;white-space:nowrap;border-bottom:1px solid var(--color-border);color:inherit}
       #dsuLi th{position:sticky;top:0;background:var(--color-bg-card);z-index:1}
       #dsuLi .li-wrap{white-space:normal;min-width:240px;max-width:440px;overflow-wrap:anywhere}
-      #dsuLi .li-rings{display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:10px;margin:12px 0}
-      #dsuLi .li-ring{cursor:pointer;padding:14px 3px;background:var(--color-bg-card)}
-      #dsuLi .li-ring:hover,#dsuLi .li-ring:focus{border-color:#2588d8}
-      #dsuLi .li-ring b{display:grid;place-items:center;margin:0 auto 9px;width:86px;height:86px;border-radius:50%;font-size:18px;background:radial-gradient(closest-side,var(--color-bg-card) 82%,transparent 83%),conic-gradient(var(--ink) var(--fill),var(--color-border) 0)}
+      #dsuLi{container-type:inline-size;scroll-margin-top:14px}
+      #dsuLi .li-charts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0}
+      #dsuLi .li-chart{border:1px solid var(--color-border);border-radius:14px;padding:15px;background:var(--color-bg-card)}
+      #dsuLi .li-chart h3{font-size:14px;margin:0 0 12px}
+      #dsuLi .li-plot{display:grid;grid-template-columns:minmax(112px,40%) 1fr;align-items:center;gap:8px;min-height:160px}
+      #dsuLi svg{width:100%;max-width:204px;justify-self:center}
+      #dsuLi .li-arc{cursor:pointer;transform-origin:80px 80px;transition:transform .14s}
+      #dsuLi .li-arc.li-hot,#dsuLi .li-arc[aria-pressed=true]{transform:scale(1.065)}
+      #dsuLi .li-legend{display:grid;grid-template-columns:9px minmax(0,1fr) 2ch 6ch;align-items:center;gap:6px;border:0;background:transparent;color:inherit;width:100%;padding:6px 3px;cursor:pointer;text-align:left;font:inherit;font-size:12px;border-radius:5px;font-variant-numeric:tabular-nums}
+      #dsuLi .li-legend i{width:9px;height:9px;background:var(--slice);border-radius:50%}
+      #dsuLi .li-legend span{overflow-wrap:anywhere}
+      #dsuLi .li-legend b,#dsuLi .li-legend span:last-child{text-align:right}
+      #dsuLi .li-legend.li-hot,#dsuLi .li-legend[aria-pressed=true]{background:color-mix(in srgb,var(--slice) 14%,transparent)}
+      #dsuLi .li-legend:disabled{opacity:.55;cursor:default}
+      #dsuLi .li-chip{border:1px solid #92bfdc;background:#e8f4ff;color:#11476a;padding:5px 10px;border-radius:16px;cursor:pointer}
+      #dsuLi #liTip{position:fixed;pointer-events:none;z-index:10000;border-radius:8px;max-width:min(340px,90vw);padding:9px 13px;color:white;background:#102f44;box-shadow:0 5px 18px #102f4430;font-weight:600}
+      #dsuLi #liList{scroll-margin-top:14px}
+      #dsuLi .li-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+      @container (max-width:1120px){#dsuLi .li-charts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+      @container (max-width:730px){#dsuLi .li-charts{grid-template-columns:1fr}}
+      @container (max-width:350px){#dsuLi .li-plot{grid-template-columns:1fr}}
       #dsuLi .li-summary{background:#103650;color:white;border-radius:12px;padding:18px;display:flex;flex-wrap:wrap;gap:18px 36px}
       #dsuLi .li-summary strong{display:block;font-size:21px}
       #dsuLi summary,#dsuLi a{cursor:pointer;color:#308bcd}
@@ -137,7 +188,9 @@ async function dsuIntelligence() {
         <footer><button class="btn" id="liRetry" hidden>Retry</button><button class="btn btn-primary" id="liDownload" disabled>Download CSV</button></footer>
       </dialog>
       <header><div><h2>Lead Intelligence</h2><p>DSU · Paid leads by creation date · Current outcomes · IST</p></div>
-      <button class="btn btn-primary" id="liRefresh">Refresh report</button></header>
+      <div class="li-actions"><button class="btn btn-secondary" id="liRefresh">Refresh report</button>
+      <button id="liClear" class="btn btn-primary">Clear All Filters</button></div></header>
+      <div id="liTip" role="tooltip" hidden></div>
       <div class="li-controls">
         <select id="liRange" aria-label="Period"><option value="inception">Season through yesterday</option><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="last7">Last 7 days</option><option value="last30">Last 30 days</option><option value="custom">Custom dates</option></select>
         <input type="date" id="liStart" aria-label="From" min="${DSU_REPORT_INCEPTION}"> to
@@ -259,7 +312,99 @@ async function dsuIntelligence() {
                     rs.length,pct(rs.length,totalJunk)]))}</div>
             ${rows.some(r=>!r.complete)?'<p>Results are provisional while activity histories are incomplete.</p>':''}`;
     }
+    const selection=new Map();
+    function clearAll(){
+        selection.clear(); mode='all';
+        $('liRange').value='inception';preset();
+        view.scrollIntoView({block:'start'});
+        if(!data || data.start!==$('liStart').value || data.end!==$('liEnd').value)return refresh();
+        filters.querySelectorAll('select').forEach(el=>el.value='');
+        render();
+    }
+    $('liClear').onclick=clearAll;
+    function chartView(charts){
+        const labels=new Map([['Parents/Guardian did not Agree','Parent declined'],['By Mistake Enquired','Enquired by mistake'],
+            ['Taking Admission Somewhere Else','Admission elsewhere'],['Not Ready to Relocate to Bangalore','Relocation declined'],
+            ['Academic Counsellor Verified','Counsellor verified']]);
+        const point=(angle,r)=>`${80+r*Math.sin(angle)} ${80-r*Math.cos(angle)}`;
+        const tau=2*Math.PI;
+        return charts.map(({key,title,total,parts},i)=>{
+            let angle=0;
+            const shapes=[],legend=[];
+            parts.forEach(({label,value,color},j)=>{
+                const fraction=total?value/total:0;
+                const text=`${label} · ${value} of ${total} (${pct(value,total)})`;
+                const attr=`data-segment="${i}-${j}" aria-label="${h(text)}" aria-pressed="${selection.get(key)===label}" style="--slice:${color}"`;
+                legend.push(`<button type="button" class="li-legend" ${attr} ${value?'':'disabled'}>
+                    <i></i><span>${h(labels.get(label)||label)}</span><b>${value}</b><span>${pct(value,total)}</span></button>`);
+                if(!value)return;
+                const end=angle+tau*fraction;
+                const gap=fraction===1?0:Math.min(.012,fraction*.15);
+                const a=angle+gap,b=end-gap,big=b-a>Math.PI?1:0;
+                const path=`M${point(a,72)} A72 72 0 ${big} 1 ${point(b,72)} L${point(b,48)} A48 48 0 ${big} 0 ${point(a,48)} Z`;
+                shapes.push(value===total?`<circle class="li-arc" ${attr} cx="80" cy="80" r="60" fill="none" stroke="${color}" stroke-width="24"/>`
+                    :`<path class="li-arc" ${attr} fill="${color}" d="${path}"/>`);
+                angle=end;
+            });
+            return `<article class="li-chart" data-chart="${key}"><h3>${title}</h3><div class="li-plot">
+                <svg viewBox="0 0 160 160" aria-label="${h(title)}" role="group">
+                <circle cx="80" cy="80" r="60" fill="none" stroke="var(--color-border)" stroke-width="23"/>
+                ${shapes.join('')}<text x="80" y="81" text-anchor="middle" fill="currentColor" font-size="28" font-weight="700">${total}</text>
+                <text x="80" y="99" text-anchor="middle" fill="currentColor" font-size="10">${key==='application'?'applications':key==='reason'?'Junk leads':'leads'}</text></svg>
+                <div>${legend.join('')}</div></div></article>`;
+        }).join('');
+    }
+    function wireCharts(charts,visible){
+        const tip=$('liTip');
+        const jump=()=>{$('liList').scrollIntoView({block:'start'});};
+        body.querySelectorAll('[data-segment]').forEach(el=>{
+            const [i,j]=el.dataset.segment.split('-').map(Number);
+            const chart=charts[i],part=chart.parts[j];
+            if(!part.value)return;
+            function show(e){
+                const rect=el.getBoundingClientRect();
+                tip.textContent=`${part.label}  ·  ${part.value} of ${chart.total}  (${pct(part.value,chart.total)})`;
+                tip.hidden=false;
+                const x=e.clientX||rect.left+rect.width/2,y=e.clientY||rect.top;
+                tip.style.left=Math.max(8,Math.min(innerWidth-tip.offsetWidth-8,x-tip.offsetWidth/2))+'px';
+                tip.style.top=(y>tip.offsetHeight+18?y-tip.offsetHeight-12:y+16)+'px';
+                body.querySelectorAll(`[data-segment="${el.dataset.segment}"]`).forEach(n=>n.classList.add('li-hot'));
+            }
+            function hide(){
+                tip.hidden=true;
+                body.querySelectorAll('.li-hot').forEach(n=>n.classList.remove('li-hot'));
+            }
+            el.onpointerenter=el.onpointermove=el.onfocus=show;
+            el.onpointerleave=el.onblur=hide;
+            el.onclick=()=>{
+                hide();
+                if(selection.get(chart.key)===part.label)selection.delete(chart.key);
+                else selection.set(chart.key,part.label);
+                mode='all';
+                render();jump();
+            };
+        });
+        body.querySelectorAll('[data-remove]').forEach(el=>el.onclick=()=>{
+            if(el.dataset.remove.startsWith('field-'))$('li_'+el.dataset.remove.slice(6)).value='';
+            else selection.delete(el.dataset.remove);
+            render();
+        });
+        body.querySelectorAll('[data-clear]').forEach(el=>el.onclick=clearAll);
+        $('liBack').onclick=()=>view.scrollIntoView({block:'start'});
+        $('liAll').onclick=()=>{mode='all';render();jump()};
+        $('liExport').onclick=()=>{
+            const fields=['LSQ ID','Created IST','Program','Source','Campaign','Current stage','First outbound IST','Outbound attempts','Answered outbound','Missed inbound','Junk reason','Latest feedback','Application status','Submitted'];
+            const quote=v=>{const s=String(v??'').replace(/[\r\n\t]/g,' ').trim();return '"'+(/^[=+@-]/.test(s)?"'":'')+s.replaceAll('"','""')+'"'};
+            const records=visible.map(r=>[r.id,stamp(r.created),r.program,r.source,r.campaign,r.stage,stamp(r.outbound.at(-1)?.at),
+                r.outbound.length,r.answeredOut,r.callbacks.length,r.junk?r.latest?.reason:'',r.latest?.outcome||r.latest?.status,r.application,r.submitted?'Yes':'No']);
+            const csv='\uFEFF'+[fields,...records].map(row=>row.map(quote).join(',')).join('\r\n');
+            const link=document.createElement('a');
+            link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+            link.download='DSU-filtered-leads.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+        };
+    }
     function render() {
+        $('liTip').hidden=true;
         const leads=data.leads.map(r=>dsuEvidence(r, Date.parse(data.asOf)));
         for(const [key,label] of Object.entries(dimensions)){
             const el=$('li_'+key), prev=el.value;
@@ -268,10 +413,16 @@ async function dsuIntelligence() {
             el.value=names.includes(prev)?prev:'';
         }
         const chosen=k=>$('li_'+k).value;
-        const rows=leads.filter(r=>Object.keys(dimensions).every(k=>!chosen(k)||r[k]===chosen(k)));
+        const baseRows=leads.filter(r=>Object.keys(dimensions).every(k=>!chosen(k)||r[k]===chosen(k)));
+        const chartDefs=dsuCharts(baseRows);
+        const rows=baseRows.filter(r=>chartDefs.every(c=>!selection.has(c.key)||c.read(r)===selection.get(c.key)));
+        const charts=selection.size?dsuCharts(rows):chartDefs;
+        const chips=[...selection,...Object.keys(dimensions).filter(chosen).map(k=>['field-'+k,chosen(k)])]
+            .map(([k,label])=>`<button class="li-chip" data-remove="${h(k)}" aria-label="Remove ${h(label)}">${h(label)} ×</button>`).join('');
+        const limited=selection.size>0;
         const n=rows.length, submitted=count(rows,'submitted'), eligible=rows.filter(r=>r.eligible);
         const sources=chosen('source')?[chosen('source')]:['Google','Meta'];
-        const spend=(p,s)=>chosen('agent')||chosen('campaign')||!data.spend[s]?null:Number(data.spend[s][p]||0);
+        const spend=(p,s)=>limited||chosen('agent')||chosen('campaign')||!data.spend[s]?null:Number(data.spend[s][p]||0);
         const programs=chosen('program')?[chosen('program')]:[...new Set([...rows.map(r=>r.program),
             ...sources.flatMap(s=>Object.keys(data.spend[s]||{}))])];
         const metrics=[];
@@ -279,7 +430,7 @@ async function dsuIntelligence() {
             const subset=rows.filter(r=>r.source===s&&r.program===p), cost=spend(p,s);
             if(subset.length||cost) metrics.push({p,s,cost,subset});
         }
-        const total=chosen('agent')||chosen('campaign')||sources.some(s=>!data.spend[s])?null:metrics.reduce((a,m)=>a+m.cost,0);
+        const total=limited||chosen('agent')||chosen('campaign')||sources.some(s=>!data.spend[s])?null:metrics.reduce((a,m)=>a+m.cost,0);
         const calls=rs=>rs.reduce((a,r)=>a+r.outbound.length,0);
         const fraction=(a,b)=>`${a}/${b} · ${pct(a,b)}`;
         const options=[
@@ -295,10 +446,6 @@ async function dsuIntelligence() {
             ['ncx','NCX transcripts',r=>r.transcripts.length],
             ['missing','Junk without explanation',r=>r.review],['unknown','Incomplete history',r=>!r.complete],
             ['recovery','Application follow-up',r=>!r.submitted&&!r.junk&&/interest|application expected|started|initiated|incomplete/i.test([r.stage,r.application,r.latest?.outcome].join(' '))&&!/not interested/i.test([r.stage,r.latest?.outcome].join(' '))]];
-        const rings=options.slice(1,7).map(([key,label,test],i)=>{
-            const a=rows.filter(test).length,b=key==='timely'?eligible.length:n;
-            return `<button class="li-ring" data-mode="${key}" style="--ink:${['#12977d','#3286c6','#4077b0','#7361b6','#d96c46','#c9902c'][i]};--fill:${b?a*100/b:0}%"><b>${pct(a,b)}</b>${label}<small>${a} of ${b}</small></button>`;
-        }).join('');
         const tips=metrics.flatMap(({p,s,subset:r,cost})=>{
             const label=h(p+' · '+s);
             if(!r.length&&cost) return [label+' — '+money(cost)+' with no attributed leads. Check form delivery and source mapping.'];
@@ -309,7 +456,8 @@ async function dsuIntelligence() {
                     junk?label+' — review '+junk+' Junk dispositions before adjusting targeting.':'',
                     late?label+' — verify '+late+' missing or late first calls with counselling.':''].filter(Boolean);
         });
-        const details=rows.filter(options.find(o=>o[0]===mode)[2]).map(r=>{
+        const visible=rows.filter(options.find(o=>o[0]===mode)[2]);
+        const details=visible.map(r=>{
             const feedback=r.feedback.find(e=>/^junk\b/i.test(e.outcome||e.status)&&(e.reason||e.note))
                 || r.feedback.find(e=>e.reason) || r.feedback.find(e=>e.note);
             const evidence=feedback||r.events.find(e=>e.note);
@@ -330,8 +478,11 @@ async function dsuIntelligence() {
         const reasons=[...group(rows.filter(r=>r.junk).map(r=>({...r,disposition:r.latest?.reason||''})),'disposition')]
             .sort((a,b)=>b[1].length-a[1].length||a[0].localeCompare(b[0]));
         const opened=new Set([...body.querySelectorAll('details[open]')].map(d=>d.dataset.id));
-        body.innerHTML=`<div class="li-summary">${[['Paid leads',n],['Applications',submitted],['Spend',money(total)],['Cost per lead',money(n&&total!=null?total/n:null)],['Cost per application',money(submitted&&total!=null?total/submitted:null)],['Outbound logs',calls(rows)]].map(([k,v])=>`<div>${k}<strong>${v}</strong></div>`).join('')}</div>
-            <div class="li-rings">${rings}</div>
+        body.innerHTML=`<div class="li-controls"><b>Showing ${n} of ${leads.length} leads</b>${chips}
+            <button class="btn btn-secondary" id="liAll">View All Leads</button></div><div class="li-summary">${[['Paid leads',n],['Applications',submitted],['Spend',money(total)],['Cost per lead',money(n&&total!=null?total/n:null)],['Cost per application',money(submitted&&total!=null?total/submitted:null)],['Outbound logs',calls(rows)]].map(([k,v])=>`<div>${k}<strong>${v}</strong></div>`).join('')}</div>
+            <div class="li-charts">${chartView(charts)}</div>
+            <p>Hover for counts and percentages. Select a slice or label to see matching leads. Each selection narrows the current view.</p>
+            <div class="li-controls">${options.slice(1,7).map(([k,l,f])=>`<button class="btn btn-secondary" data-mode="${k}">${l} · ${rows.filter(f).length}</button>`).join('')}</div>
             <p>${count(rows,'complete')}/${n} activity histories complete · ${count(rows,'profile')}/${n} live profiles · ${count(rows,'notesRead')}/${n} note lists complete · ${eligible.length} eligible for the 24h measure. Only leads aged 24h with complete, timed histories enter that measure. Missing logs do not prove no call occurred.</p>
             ${n&&!calls(rows)?'<div class="li-alert">No outbound logs retrieved. Verify telephony coverage before evaluating response times. Feedback entries are counted separately.</div>':''}
             ${!n?'<div class="li-alert">No matching synced leads. Check filters and Sync Leads Now.</div>':''}
@@ -342,13 +493,17 @@ async function dsuIntelligence() {
                 const ready=r.filter(x=>x.eligible),apps=count(r,'submitted');
                 return [h(p),s,r.length,fraction(count(ready,'timely'),ready.length),calls(r),fraction(count(r,'connected'),r.length),count(r,'junk'),fraction(apps,r.length),money(cost),money(apps&&cost!=null?cost/apps:null)];
             }))}
-            <p>Google includes GST. Meta uses Ads Manager spend. Spend is unavailable for author or campaign filters and when a platform fails to load.</p>
+            <p>Google includes GST. Meta uses Ads Manager spend. Spend is unavailable for chart selections, author or campaign filters and when a platform fails to load.</p>
             <h3>Applications against season targets</h3>
             ${table('Program|Selected submissions|Season target|Share of target',programs.map(p=>{
                 const a=rows.filter(r=>r.program===p&&r.submitted).length;
                 return [h(p),a,data.targets[p]||'—',pct(a,data.targets[p])];
             }))}
-            <h3>Lead review</h3><div class="li-controls"><select id="liMode" aria-label="Review queue">${options.map(([k,l,f])=>`<option value="${k}" ${mode===k?'selected':''}>${l} (${rows.filter(f).length})</option>`).join('')}</select></div>
+            <div id="liList"><h3>All Leads · ${visible.length} of ${leads.length}</h3>
+            <div class="li-actions">${chips}<button id="liBack" class="btn btn-secondary">Back to Dashboard</button>
+            <button class="btn btn-secondary" data-clear>Clear All Filters</button>
+            <button class="btn btn-primary" id="liExport" ${visible.length?'':'disabled'}>Download filtered leads (${visible.length})</button></div></div>
+            <div class="li-controls"><select id="liMode" aria-label="Review queue">${options.map(([k,l,f])=>`<option value="${k}" ${mode===k?'selected':''}>${l} (${rows.filter(f).length})</option>`).join('')}</select></div>
             <p>Junk review includes the stage, call status or latest feedback marked Junk. The timeline shows earlier reasons and follow-ups. NCX feedback is paired by time proximity only. Check that it refers to the same call. Recordings are not analysed.</p>
             ${table('LSQ · Created|Acquisition|Stage · Owner|Call evidence|Reason and remarks|Follow-up',details)}
             <h3>Counselling by latest feedback author</h3>
@@ -359,6 +514,7 @@ async function dsuIntelligence() {
         body.querySelectorAll('details[data-id]').forEach(d=>d.open=mode==='ncx'||opened.has(d.dataset.id));
         body.querySelectorAll('[data-mode]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.mode===mode)));
         body.querySelectorAll('[data-reason]').forEach(el=>el.onclick=()=>showContacts(...reasons[Number(el.dataset.reason)]));
+        wireCharts(charts,visible);
         $('liMode').onchange=e=>{mode=e.target.value;render()};
         body.querySelectorAll('[data-mode]').forEach(el=>el.onclick=()=>{
             mode=el.dataset.mode;render();$('liMode').scrollIntoView({block:'center'});
@@ -366,6 +522,7 @@ async function dsuIntelligence() {
     }
     async function refresh(){
         const gen=++generation;
+        data=null;selection.clear();$('liTip').hidden=true;
         const active=()=>view.isConnected&&gen===generation&&selectedAccountId===account&&dsuActiveTab==='intelligence';
         const start=$('liStart').value,end=$('liEnd').value;
         status.textContent='Loading paid leads and spend…';
@@ -374,7 +531,7 @@ async function dsuIntelligence() {
         try{
             const report=await api('GET','/reports/dsu/intelligence?start='+start+'&end='+end);
             if(!active())return;
-            data=report;
+            data={...report,start,end};
             filters.innerHTML=Object.entries(dimensions).map(([k,v])=>`<select aria-label="${v}" id="li_${k}"></select>`).join('');
             filters.onchange=render;
             render();

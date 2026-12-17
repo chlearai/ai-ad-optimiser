@@ -1046,7 +1046,9 @@
         const res = await fetch(API + path, opts);
         if (res.status === 401) {
             localStorage.removeItem('adoptima_token');
-            window.location.href = '/';
+            window.location.href = location.pathname === '/insightdesk' &&
+                new URLSearchParams(location.search).get('report') === 'dsu-leads'
+                ? '/?report=dsu-leads' : '/';
             throw new Error('Session expired.');
         }
         if (!res.ok) {
@@ -1117,6 +1119,12 @@
         try {
             allAccounts = await api('GET', '/accounts');
             renderAccountList();
+            if (new URLSearchParams(location.search).get('report') === 'dsu-leads') {
+                const dsu = allAccounts.find(a => a.id === 1 && a.name === 'DSU');
+                if (!dsu) return toast('DSU InsightDesk access required.', true);
+                dsuActiveTab = 'intelligence';
+                await selectAccount(dsu.id);
+            }
         } catch (e) { toast(e.message, true); }
     }
 
@@ -4960,7 +4968,7 @@
         }
     })();
     </script>
-<script src="/static/dsu-intelligence.js?v=3"></script>
+<script src="/static/dsu-intelligence.js?v=4"></script>
 <script src="/static/tlg-calling-analysis.js"></script>
 </body>
 </html>

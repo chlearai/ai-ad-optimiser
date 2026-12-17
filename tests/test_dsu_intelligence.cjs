@@ -3,6 +3,17 @@ const fs = require('node:fs');
 const path = require('node:path');
 const src = fs.readFileSync(path.join(__dirname,'../frontend/static/dsu-intelligence.js'),'utf8');
 const assess = new Function(src+'\nreturn dsuEvidence;')();
+const charts = new Function(src+'\nreturn dsuCharts;')();
+const sample = [
+  {source:'Meta',junk:true,latest:{reason:'By Mistake Enquired'},complete:true,outbound:[],mature:true},
+  {source:'Google',submitted:true,program:'BCA',complete:false,outbound:[]}
+];
+assert.deepEqual(charts(sample).map(chart=>chart.total),[2,2,2,1,2,1]);
+for(const chart of charts(sample)){
+  for(const part of chart.parts){
+    assert.equal(part.value,sample.filter(r=>chart.read(r)===part.label).length);
+  }
+}
 const now=Date.parse('2026-12-16T10:00:00Z');
 const row={stage:'Junk',created:'2026-12-14T10:00:00Z',complete:true,events:[
   {kind:'Feedback',at:'2026-12-14T11:00:00Z',outcome:'Connected',follow:'2026-12-15T09:00:00Z'}

@@ -92,11 +92,12 @@ class DsuIntelligence(TestCase):
             r.json.return_value = data
             return r
         client.post.side_effect = [
-            response({'RecordCount':2,'ProspectActivities':[{'Id':'1','EventCode':'210',
-                      'ActivityFields':{'mx_Custom_6':'By mistake'},'CreatedOn':'2026-12-04 10:00:00'}]}),
-            response({'RecordCount':2,'ProspectActivities':[{'Id':'2','EventName':'Outbound Phone Call'}]}),
+            response({'RecordCount':3,'ProspectActivities':[{'Id':'1','EventCode':'210',
+                      'ActivityFields':{'mx_Custom_6':'By mistake'},'CreatedOn':'2026-12-04 10:00:00'}] * 2}),
+            response({'RecordCount':3,'ProspectActivities':[{'Id':'2','EventName':'Outbound Phone Call'}]}),
             response({'List':[{'RelatedProspectId':'a','Note':'Check again'}, {'RelatedProspectId':'b','Note':'Other'}]})]
         result = li.history(('k','s','https://api-in21.leadsquared.com/v2'), 'a')
+        self.assertEqual(client.post.call_args_list[1].kwargs['json']['Paging']['Offset'], '2')
         self.assertTrue(result['complete'])
         self.assertEqual(result['stage'], 'Junk')
         self.assertEqual(result['events'][0]['reason'], 'By mistake')

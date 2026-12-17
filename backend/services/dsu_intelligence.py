@@ -203,9 +203,11 @@ def history(credentials, pid, *, include_contact=False):
             pass
         seen = set()
         try:
-            for index in range(5):
+            # DSU's API counts raw rows (including repeated IDs) in Offset.
+            offset = 0
+            for _ in range(100):
                 r = session.post(base + "/ProspectActivity.svc/Retrieve", params={"leadId": pid},
-                                 json={"Paging": {"Offset": str(index), "RowCount": "50"}},
+                                 json={"Paging": {"Offset": str(offset), "RowCount": "50"}},
                                  timeout=(3, 8), allow_redirects=False)
                 r.raise_for_status()
                 payload = r.json()
@@ -223,7 +225,8 @@ def history(credentials, pid, *, include_contact=False):
                     item = evidence(act)
                     if item:
                         result["events"].append(item)
-                if (count is not None and len(seen) >= int(count)) or (count is None and len(batch) < 50):
+                offset += len(batch)
+                if (count is not None and offset >= int(count)) or (count is None and len(batch) < 50):
                     result["complete"] = True
                     break
                 if not batch:
