@@ -14,9 +14,9 @@ assert.ok(retryOutcomes('payment').includes('AI / Technical Error'),'Payment ret
  await configure(page,1);assert.equal(enabled,false);assert.equal(clicks,1);
  await configure(page,1);assert.equal(clicks,1);
  await assert.rejects(()=>configure(page,3),/attempt budget/);
- for(const [kind,start,expected] of [['payment',5,10],['payment',30,10],['lead',10,5]]){
+ for(const [kind,start,expected] of [['payment',5,10],['payment',30,10],['lead',5,20],['lead',30,20]]){
   let minutes=start;
-  const intervalValues=[5,10,15,30,60];
+  const intervalValues=[5,10,15,20,25,30,60];
   const intervalLabel={innerText:async()=>`${minutes}m`};
   const intervalGroup={locator:()=>intervalLabel};
   const move=delta=>({
@@ -38,5 +38,5 @@ assert.ok(retryOutcomes('payment').includes('AI / Technical Error'),'Payment ret
   assert.equal(minutes,expected);
   assert.equal(retryIntervalMinutes(kind),expected);
  }
- console.log('PASS: one retry after 10 minutes for payment and 5 for leads. Carried attempts keep retries off.');
+ console.log('PASS: one retry after 10 minutes for payment and 20 for leads. Carried attempts keep retries off.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

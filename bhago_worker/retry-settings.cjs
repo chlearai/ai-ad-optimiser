@@ -1,7 +1,7 @@
 'use strict';
 const outcomes=['No Answer','Busy','Declined','Inactivity','Voicemail','AI / Technical Error','Unknown Error','ASR Error'];
 exports.retryOutcomes=kind=>kind==='lead'?['No Answer','Busy','Declined']:outcomes.filter(x=>x!=='Inactivity');
-exports.retryIntervalMinutes=kind=>kind==='payment'?10:5;
+exports.retryIntervalMinutes=kind=>kind==='lead'?20:10;
 exports.configure=async function(page,totalAttempts=2,kind='payment'){
   if(![1,2].includes(totalAttempts))throw new Error('Invalid remaining attempt budget');
   const toggle=page.locator('#retry-toggle');

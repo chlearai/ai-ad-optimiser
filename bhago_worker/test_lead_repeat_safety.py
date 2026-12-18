@@ -20,6 +20,17 @@ class LeadRepeatSafetyTests(unittest.TestCase):
     def test_zero_second_connected_status_is_not_an_unconnected_lead(self):
         self.assertTrue(hasattr(outcomes,'lead_has_connected'))
         self.assertTrue(outcomes.lead_has_connected([self.call('completed','00:00')]))
+    def test_connected_leads_are_blocked_even_in_merch_catchup(self):
+        from insightdesk_bridge import IST
+        today=dt.datetime.now(IST).date()
+        recipient=self.job()['recipients'][0]
+        prior=dict(self.call('ended','01:00'),Outcome='Not interested')
+        history={recipient['phone']:[prior]}
+        job=dict(self.job([prior]),_merch_catchup_day=today.isoformat())
+        with patch.object(backlog,'is_merch_catchup',return_value=True):
+            self.assertEqual(backlog.eligible([recipient],today,{},phone_history=history,merch_catchup=True),[])
+            with self.assertRaisesRegex(ValueError,'Previously connected lead'):
+                self.check(job,history)
     def test_uncertain_prior_submission_blocks_even_if_one_failed_call_is_known(self):
         prior=[self.call()]
         with self.assertRaises(ValueError):self.check(self.job(prior),{'+919999999999':prior},['+919999999999'])

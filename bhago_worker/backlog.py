@@ -44,8 +44,9 @@ def eligible(recipients, today, states, moment=None, lead_callbacks=False, phone
         if full_merch:
             row['_merch_catchup_day'] = today.isoformat()
         if phone_history is not None:
-            from outcomes import merge_calls, lead_is_unconnected, TERMINAL
+            from outcomes import merge_calls, lead_has_connected, lead_is_unconnected, TERMINAL
             known=merge_calls(phone_history.get(recipient['phone'],[]),(prior or {}).get('calls',[]))
+            if lead_has_connected(known):continue
             if full_merch:
                 if any(c.get('Status','').casefold() not in TERMINAL for c in known):continue
             elif len(known)>=2 or (known and not lead_is_unconnected(known)):
@@ -54,8 +55,9 @@ def eligible(recipients, today, states, moment=None, lead_callbacks=False, phone
         if callback:row['_callback_due']=callback['due_at']
         row['_carryover']=bool(prior and prior.get('closed_campaign') and prior.get('state')=='pending')
         if prior and prior.get('calls'):
-            from outcomes import merge_calls
+            from outcomes import merge_calls, lead_has_connected
             row['prior_calls']=merge_calls(row.get('prior_calls',[]),prior.get('calls',[]))
+            if lead_has_connected(row['prior_calls']):continue
             if not full_merch and len(row['prior_calls'])>=2:continue
         result.append(row)
     return sorted(result,key=lambda r:(not bool(r.get('_callback_due')),r.get('_callback_due',''),r.get('sourceDate')!=yesterday.isoformat(),not r.get('_carryover',False),r.get('sourceDate',''),r['source_ref']['source'],r['source_ref']['row']))
@@ -108,7 +110,7 @@ def validate_lead_job(job, history=None, unresolved=None):
         cs=merge_calls(normalized.get(p,[]),r.get('prior_calls',[]))
         if p in blocked:raise ValueError('Lead has an unresolved prior submission; no campaign was submitted.')
         approved_merch = job.get('_merch_catchup_day') == today and is_merch_catchup(r, today)
-        if lead_has_connected(cs) and not approved_merch:raise ValueError('Previously connected lead excluded by phone history; no campaign was submitted.')
+        if lead_has_connected(cs):raise ValueError('Previously connected lead excluded by phone history; no campaign was submitted.')
         if cs and not lead_is_unconnected(cs) and not approved_merch:raise ValueError('Unconnected outcome is not confirmed; lead held for review, no campaign submitted.')
         if any(c.get('Status','').casefold() not in TERMINAL for c in cs):raise ValueError('Lead call history is not terminal; no campaign was submitted.')
         if len(cs)!=len(merge_calls(r.get('prior_calls',[]),[])):
