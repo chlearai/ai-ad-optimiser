@@ -256,6 +256,28 @@ def advertising_performance(account_id: int, daily_start: date | None = None,
             'google_status': 'Not included; Meta-only report'}
 
 
+@router.get('/{account_id}/follow-up')
+def follow_up(account_id: int, response: Response, db: Session = Depends(get_db),
+              user=Depends(get_current_user_required)):
+    from backend.db.sakha_models import SakhaClient
+    from backend.services.sakha.client import as_utc, config_for
+    from backend.services.sakha.follow_up import build_follow_up
+    from backend.services.sakha.sync import MANTRI_SLUG, read_snapshot
+
+    access(account_id, db, user)
+    response.headers['Cache-Control'] = 'private, no-store'
+    client = db.query(SakhaClient).filter_by(account_id=account_id, slug=MANTRI_SLUG).first()
+    if not client or config_for(client.slug, client.base_url).mode != 'live':
+        return {'status': 'unavailable', 'message': 'Live Sakhaa reporting is unavailable.'}
+    as_of = as_utc(client.last_sync_at) if client.last_sync_mode == 'live' else None
+    if not as_of:
+        return {'status': 'unavailable', 'message': 'Waiting for a successful Sakhaa sync.'}
+    keys = ('pipelines', 'users', 'persons', 'deals', 'deal-stage-events', 'activities')
+    snapshot = read_snapshot(db, client.id, 'live', keys)
+    return {'status': 'available', 'last_sync_failed': client.last_sync_ok is False,
+            **build_follow_up(snapshot, as_of, client.stage_map or {}, client.targets or {})}
+
+
 @router.get('/{account_id}/lead-ageing')
 def lead_ageing(account_id: int, response: Response, db: Session = Depends(get_db),
                 user=Depends(get_current_user_required)):

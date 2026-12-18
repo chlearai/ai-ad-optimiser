@@ -3535,6 +3535,56 @@
         }
     }
 
+    async function renderWebcityFollowUp(accountId, work, funnel) {
+        try {
+            const report = await api('GET', `/mantri-webcity/${accountId}/follow-up`);
+            if (!work.isConnected || selectedAccountId !== accountId) return;
+            if (report.status !== 'available') {
+                work.textContent = report.message;
+                funnel.textContent = 'Funnel data is unavailable.';
+                return;
+            }
+            const stamp = new Intl.DateTimeFormat('en-IN', {
+                dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata',
+            });
+            const queues = [
+                ['contact', 'First outreach past target', 'Check the lead and log the next contact attempt.'],
+                ['whatsapp', 'WhatsApp delivery to check', 'Review the recorded outcome before retrying.'],
+                ['visit', 'Qualified leads to book for a visit', 'Follow up to book a site visit.'],
+                ['after_visit', 'Completed visits to follow up', 'Confirm the next action toward booking.'],
+            ];
+            work.innerHTML = `
+                <p>Sakhaa CRM data as of ${escapeHtml(stamp.format(new Date(report.as_of)))} IST · Lead intake ${report.start} to ${report.end} IST.
+                    First outreach target ${report.target_minutes} working minutes.${report.last_sync_failed ? ' The latest sync failed.' : ''}</p>
+                ${queues.map(([key, title, action]) => {
+                    const rows = report.queues[key];
+                    return `<details><summary><strong>${title} (${rows.length})</strong></summary>
+                        <p>${action}</p>
+                        ${rows.length ? `<div style="overflow:auto" role="region" aria-label="${title}" tabindex="0"><table>
+                            <thead><tr><th scope="col">Lead</th><th scope="col">Owner</th><th scope="col">Recorded status</th><th scope="col">Reference time (IST)</th></tr></thead>
+                            <tbody>${rows.map(row => `<tr><th scope="row">${escapeHtml(row.lead)}</th>
+                                <td>${escapeHtml(row.owner)}</td><td>${escapeHtml(row.detail)}</td>
+                                <td>${row.when ? escapeHtml(stamp.format(new Date(row.when))) : 'Unavailable'}</td></tr>`).join('')}</tbody>
+                            </table></div>` : '<p>No matching records in this cohort.</p>'}</details>`;
+                }).join('')}
+                <p>The WhatsApp queue covers recorded outcomes. Outreach counts use logged attempts.</p>`;
+            const stages = [
+                ['leads', 'New leads'], ['contacted', 'Outreach logged'], ['qualified', 'Qualified'],
+                ['visit_scheduled', 'Visit scheduled'], ['visit_completed', 'Visit completed'], ['won', 'Won'],
+            ];
+            const visited = report.funnel.visit_completed;
+            funnel.innerHTML = `<dl class="nurture-status">${stages.map(([key, label]) =>
+                `<div><dt>${label}</dt><dd><strong>${report.mapped[key] === false ? 'Unavailable' : report.funnel[key].toLocaleString('en-IN')}</strong></dd></div>`
+            ).join('')}</dl>
+                <p>Each milestone counts distinct leads in the same intake cohort.
+                ${visited ? `${report.visited_and_won} of ${visited} leads with a recorded completed visit later won on the same deal.` : ''}</p>`;
+        } catch {
+            if (!work.isConnected || selectedAccountId !== accountId) return;
+            work.textContent = 'The Sakhaa follow-up queues could not load.';
+            funnel.textContent = 'Funnel data could not load.';
+        }
+    }
+
     async function renderWebcityAutomationCoverage(accountId, host) {
         try {
             const report = await api('GET', `/mantri-webcity/${accountId}/automation-coverage`);
@@ -3564,30 +3614,12 @@
                     #webcityAutomationCoverage .nurture-status dd { margin:5px 0 0; }
                 </style>
                 <section aria-labelledby="webcityNurtureTitle">
-                    <h2 id="webcityNurtureTitle">Nurture Coverage</h2>
-                    <p>Mantri Webcity · Sakhaa checked 15 December 2026 at 8:01 AM IST</p>
-                    <div tabindex="0" role="region" aria-label="Nurture summary" style="overflow:auto">
-                        <table aria-label="Nurture summary">
-                            <thead><tr><th scope="col">Flow and scope</th><th scope="col">Eligible</th>
-                                <th scope="col">Entered</th><th scope="col">No matching enrollment</th>
-                                <th scope="col">Recorded outcomes</th></tr></thead>
-                            <tbody>
-                                <tr><th scope="row">Generic Nurture <small>People created 6–10 December, matched by unique name</small></th>
-                                    <td>73</td><td>22 matched</td><td>51</td>
-                                    <td>All-time controller: 64 entered, 51 waiting, 13 exited.</td></tr>
-                                <tr><th scope="row">Website Thank You <small>All-time enrollment and channel totals</small></th>
-                                    <td>Unavailable</td><td>11</td><td>Unavailable</td>
-                                    <td>Email: 6 sent, 5 failures. WhatsApp: 7 provider acceptances, 2 deliveries, 2 reads, 5 failures.</td></tr>
-                            </tbody>
-                        </table>
-                    </div>
-                    <h3>Leads needing attention</h3>
-                    <dl class="nurture-status">
-                        <div><dt>51 unmatched</dt><dd>Generic Nurture, 6–10 December cohort. Website eligibility remains unavailable.</dd></div>
-                        <div><dt>9 waits past schedule</dt><dd>Generic Nurture milestones still marked waiting at the check time. Outreach lateness is unverified.</dd></div>
-                        <div><dt>4 failed enrollments</dt><dd>Website Thank You has four terminal email failures, including two test records.</dd></div>
-                    </dl>
+                    <h2 id="webcityNurtureTitle">Daily Follow-up</h2>
+                    <div id="webcityFollowUp"><p role="status">Loading Sakhaa follow-up queues…</p></div>
+                    <h3>Nurture exceptions</h3>
                     <div id="webcityNurtureExceptions"><p role="status">Loading lead exceptions…</p></div>
+                    <h3>Lead-to-booking funnel</h3>
+                    <div id="webcityFollowUpFunnel"><p role="status">Loading funnel…</p></div>
                 </section>
                 <details>
                 <summary id="webcityAutomationTitle">Automation Details</summary>
@@ -3627,7 +3659,10 @@
                 downloadWebcityWorkbook(button, `/mantri-webcity/${accountId}/automation-coverage/export`,
                     `Mantri_Webcity_Automation_Coverage_${report.checked_on}.xlsx`);
             });
-            await renderWebcityNurtureExceptions(accountId, host.querySelector('#webcityNurtureExceptions'));
+            await Promise.all([
+                renderWebcityNurtureExceptions(accountId, host.querySelector('#webcityNurtureExceptions')),
+                renderWebcityFollowUp(accountId, host.querySelector('#webcityFollowUp'), host.querySelector('#webcityFollowUpFunnel')),
+            ]);
         } catch {
             if (!host.isConnected || selectedAccountId !== accountId) return;
             host.innerHTML = '<h2>Automation Coverage</h2><p role="status">Automation coverage could not load.</p>';
