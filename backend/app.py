@@ -17,7 +17,7 @@ from backend.routes import adguard_support
 from backend.routes import sakha
 from backend.routes import mini_robos
 from backend.routes import adguard_v1
-from backend.routes import billing
+from backend.routes import billing, exotel
 from fastapi.staticfiles import StaticFiles
 
 from backend.db.database import init_db
@@ -101,6 +101,7 @@ app.include_router(optimizations.router)
 app.include_router(logs.router)
 app.include_router(chat.router)
 app.include_router(auth.router)
+app.include_router(exotel.router)
 app.include_router(reports.router)
 app.include_router(audits.router)
 from backend.routes import whatsapp_scheduler

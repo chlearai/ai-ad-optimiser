@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exotel | Operations Command Center</title>
+<style>
+body { margin:0; background:#fcfbf8; color:#24211d; font:15px/1.5 system-ui,sans-serif }
+main { max-width:1140px; margin:auto; padding:40px 5vw }
+a { color:#695027; text-decoration:none }
+header { display:flex; align-items:center; justify-content:space-between; margin:36px 0 8px }
+h1 { margin:0; font-size:32px }
+button { background:#ffcd57; border:1px solid #edb83c; border-radius:8px; padding:10px 16px; font-weight:600; cursor:pointer }
+button:disabled { opacity:.6 }
+p { color:#695f54; margin:0 0 24px }
+section { background:white; overflow:auto; border:1px solid #e1ddd6; border-radius:12px }
+table { width:100%; border-collapse:collapse; text-align:left }
+th,td { padding:16px; min-width:120px }
+th { background:#f6f3ee; font-size:14px }
+td { border-top:1px solid #e1ddd6 }
+.badge-red { color:#ac2020; background:#fff1ee; font-weight:600 }
+</style>
+<script defer src="/static/exotel.js"></script>
+</head>
+<body>
+<main>
+<a href="/">← Operations Command Center</a>
+<header><h1>Exotel</h1><button id="exotelRefresh" onclick="refreshExotel()">Refresh now</button></header>
+<p id="exotelStatus" role="status">Checking Exotel balances…</p>
+<section aria-label="Exotel accounts">
+<table>
+<thead><tr><th>Client</th><th>ExoPhone numbers</th><th>Credit balance</th><th>Rental threshold</th><th>Status</th></tr></thead>
+<tbody id="exotelRows"></tbody>
+</table>
+</section>
+</main>
+</body>
+</html>

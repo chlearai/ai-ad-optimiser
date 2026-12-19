@@ -280,7 +280,6 @@
                     <div class="nav-item" id="navGlobalLeads" onclick="showMasterView('global_leads')">🛡️ Global Lead Stream</div>
                     <div class="nav-item" id="navCleanup" onclick="showMasterView('cleanup')">🧹 Test Lead Cleanup</div>
                     <div class="nav-item" id="navSupport" onclick="showMasterView('support')">💬 Support Inbox <span class="badge badge-red" id="openTicketsBadge" style="display:none;">0</span></div>
-                    <button type="button" class="nav-item" id="navExotel" onclick="showMasterView('exotel')">Exotel</button>
                 </div>
             </div>
 
@@ -455,19 +454,6 @@
             </div>
 
             <!-- ADMIN: SUPPORT INBOX -->
-            <div class="card hidden admin-only" id="exotelCard">
-                <div class="card-header">
-                    <h2>Exotel connections</h2>
-                    <button type="button" id="exotelRefresh" onclick="refreshExotel()">Refresh now</button>
-                </div>
-                <p id="exotelStatus" role="status"></p>
-                <div style="overflow-x:auto">
-                    <table>
-                        <thead><tr><th scope="col">Client</th><th scope="col">ExoPhone</th><th scope="col">Credit balance</th><th scope="col">Rental threshold</th><th scope="col">Status</th></tr></thead>
-                        <tbody id="exotelRows"></tbody>
-                    </table>
-                </div>
-            </div>
             <div class="card hidden admin-only" id="supportCard">
                 <div class="card-header">
                     <span class="card-title">💬 Support Inbox</span>
@@ -999,7 +985,7 @@
             handleOAuthResult();
             await loadWorkspaces();
             maybeShowPickerAfterConnect();
-            showMasterView(window.location.hash === '#exotel' ? 'exotel' : 'overview');
+            showMasterView('overview');
         }
 
         function applyRoleLayout(isAdmin) {
@@ -1160,7 +1146,6 @@
                 // Hide ALL admin master cards — show ONLY lead feed
                 $('adminSubscribersCard').classList.add('hidden');
                 $('cleanupCard').classList.add('hidden');
-                stopExotel();
                 $('supportCard').classList.add('hidden');
                 $('leadFeedCard').classList.remove('hidden');
                 $('leadFeedTitle').innerHTML = 'Live Lead Feed — <span style="color:var(--color-purple-text);">' + escapeHtml(selectedAccount) + '</span>';
@@ -1233,7 +1218,6 @@
 
         // ---------- Master View Toggles for Admin ----------
         function showMasterView(view) {
-            stopExotel();
             document.body.classList.toggle('overview-active', view === 'overview');
             $('ownerDashboard').classList.toggle('hidden', view !== 'overview');
             // Deselect all Master Controls nav items
@@ -1284,12 +1268,6 @@
                 $('navCleanup').classList.add('active');
                 $('cleanupCard').classList.remove('hidden');
                 $('pageTitle').innerHTML = '<span>Test Lead Cleanup</span>';
-            } else if (view === 'exotel') {
-                $('navExotel').classList.add('active');
-                $('exotelCard').classList.remove('hidden');
-                $('pageTitle').textContent = 'Exotel';
-                refreshExotel();
-                exotelTimer = setInterval(refreshExotel, 300000);
             } else if (view === 'support') {
                 $('navSupport').classList.add('active');
                 $('supportCard').classList.remove('hidden');
@@ -2354,7 +2332,6 @@
 
         window.addEventListener('DOMContentLoaded', () => { renderThemeIcon(); updateAdminEmbedSnippet(); checkAuth(); });
     </script>
-    <script src="/static/adguard-exotel.js"></script>
     <script src="/static/adguard-operations.js?v=20261009-overview"></script>
 </body>
 </html>

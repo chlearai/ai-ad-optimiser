@@ -1,10 +1,5 @@
-let exotelTimer;
+const $ = id => document.getElementById(id);
 let exotelLoading = false;
-
-function stopExotel() {
-    clearInterval(exotelTimer);
-    $('exotelCard').classList.add('hidden');
-}
 
 async function refreshExotel() {
     if (exotelLoading) return;
@@ -17,7 +12,21 @@ async function refreshExotel() {
     status.textContent = 'Checking Exotel balances…';
 
     try {
-        const connections = await api('GET', '/admin/exotel');
+        const token = localStorage.getItem('adoptima_token');
+        if (!token) {
+            window.location.replace('/');
+            return;
+        }
+        const response = await fetch('/api/exotel/balances', {
+            headers: {Authorization: 'Bearer ' + token},
+            cache: 'no-store'
+        });
+        if (response.status === 401 || response.status === 403) {
+            window.location.replace('/');
+            return;
+        }
+        if (!response.ok) throw new Error('Balance lookup failed');
+        const connections = await response.json();
         for (const account of connections) {
             const row = rows.insertRow();
             const display = value => value === null ? '—' : value + ' ' + account.currency;
@@ -39,3 +48,6 @@ async function refreshExotel() {
         button.disabled = false;
     }
 }
+
+refreshExotel();
+setInterval(refreshExotel, 300000);
