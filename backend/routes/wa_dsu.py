@@ -1,0 +1,128 @@
+"""Private DSU workspace. The older manifest key has no access to these routes."""
+from datetime import date, datetime, timedelta
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm.exc import StaleDataError
+
+from backend.db.database import get_db
+from backend.db.models import Account
+from backend.routes.auth import get_current_user_required
+from backend.services import wa_dsu as w
+
+router = APIRouter(prefix='/api/wa-scheduler/dsu',tags=['WA Scheduler'])
+
+
+def require_owner(user=Depends(get_current_user_required)):
+    if not w.owner_ok(user):
+        raise HTTPException(403,'This workspace requires the configured DSU owner account.')
+    return user
+
+
+def access(response:Response, db=Depends(get_db), user=Depends(require_owner)):
+    response.headers['Cache-Control']='private, no-store'
+    account=db.get(Account,1)
+    if not account or account.name.strip().upper()!='DSU':
+        raise HTTPException(404,'DSU account is unavailable.')
+    return user
+
+
+def snapshot(db,user,now):
+    cfg=w.settings(db)
+    today=now.date()
+    runs=db.query(w.Run).filter(w.Run.day==str(today)).all()
+    history=db.query(w.Log).order_by(w.Log.id.desc()).limit(60).all()
+    calendar=[]
+    for i in range(14):
+        day=today+timedelta(days=i)
+        calendar.append(dict(date=str(day),active=w.workday(cfg,day),reason='Sunday' if day.weekday()==6 else
+                             'Public holiday or closure' if str(day) in cfg.holidays else
+                             'Working day' if w.workday(cfg,day) else 'Calendar not reviewed'))
+    return dict(owner=user.full_name or user.email,client='DSU',now=now.isoformat(),
+        paused=cfg.paused,configured=w.configured(),enabled=w.enabled(),storage=w.has_key(),
+        calendar=calendar,settings=dict(start=cfg.start,through=cfg.through,source=cfg.source,
+        holidays=cfg.holidays,reviewed=cfg.reviewed,revision=cfg.revision,takeover=cfg.takeover),
+        runs=[dict(id=r.id,kind=r.kind,day=r.day,state=r.state,checked=r.checked,version=r.version,
+                   files=[f['name'] for f in r.files] if r.payload else [],count=len(r.files),
+                   sent=r.sent,reason=r.reason,review=r.review,metrics=r.metrics) for r in runs],
+        history=[dict(at=l.at,event=l.event,subject=l.subject) for l in history])
+
+
+@router.get('')
+def overview(user=Depends(access),db=Depends(get_db)):
+    return snapshot(db,user,datetime.now(w.IST))
+
+
+class Action(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    action:str
+    kind:str=''
+    version:str=''
+    revision:int=0
+    start:date|None=None
+    through:date|None=None
+    source:str=Field(default='',max_length=120)
+    holidays:list[date]=Field(default_factory=list,max_length=380)
+
+
+@router.post('/control')
+def control(body:Action,user=Depends(access),db=Depends(get_db)):
+    now=datetime.now(w.IST)
+    cfg=w.settings(db)
+    action=body.action
+    try:
+        if action in ('pause','resume','calendar','takeover','restore'):
+            w.require(cfg.revision==body.revision,'Controls changed. Refresh and try again.')
+            if action=='calendar':
+                w.require(body.start and body.through and body.source.strip() and
+                          w.START<str(body.start)<=str(now.date())<=str(body.through) and
+                          (body.through-body.start).days<=730 and all(body.start<=d<=body.through for d in body.holidays),
+                          'Check dates, calendar source and holiday range.')
+                existing=db.query(w.Run).filter_by(day=str(now.date())).all()
+                w.require(not any(r.state=='sending' for r in existing),'Wait until submission finishes.')
+                cfg.start,cfg.through,cfg.holidays=str(body.start),str(body.through),sorted(set(map(str,body.holidays)))
+                cfg.source,cfg.reviewed=body.source.strip(),int(now.timestamp())
+                for r in existing:
+                    if r.state not in w.TERMINAL:
+                        r.state,r.reason,r.phase='pending','Calendar changed. Regenerate.',0
+                        r.approved,r.version,r.evidence,r.payload,r.files,r.review,r.metrics='','','',None,[],[],{}
+            elif action in ('takeover','restore'):
+                w.require(body.kind in w.GROUPS)
+                chosen=set(cfg.takeover)
+                (chosen.add if action=='takeover' else chosen.discard)(body.kind)
+                cfg.takeover=sorted(chosen)
+            else:
+                cfg.paused=action=='pause'
+                if now.hour>=9:
+                    for r in db.query(w.Run).filter_by(day=str(now.date()),state='ready'):
+                        r.state='missed'
+            w.log(db,now,'Owner · '+action)
+            db.commit()
+        else:
+            w.require(body.kind in w.GROUPS)
+            if action=='prepare':
+                w.require(w.has_key(),'Configure encrypted report storage first.')
+                w.prepare(db,body.kind,now)
+            else:
+                run=db.get(w.Run,str(now.date())+'-'+body.kind)
+                w.decision(db,run,action,body.version,now)
+        return snapshot(db,user,now)
+    except (w.Blocked,StaleDataError) as exc:
+        db.rollback()
+        raise HTTPException(409,str(exc) if isinstance(exc,w.Blocked) else 'Workspace changed. Please refresh.') from None
+
+
+@router.get('/files/{run_id}/{index}')
+def attachment(run_id:str,index:int,version:str,user=Depends(access),db=Depends(get_db)):
+    run=db.get(w.Run,run_id)
+    if not (run and run.day==str(datetime.now(w.IST).date()) and run.version==version and
+            run.payload and 0<=index<len(run.files)):
+        raise HTTPException(404,'Report version unavailable')
+    try:
+        data=w.protected_files(run)[index]
+    except w.Blocked as exc:
+        raise HTTPException(409,str(exc)) from None
+    name=run.files[index]['name']
+    return Response(data,media_type='image/png' if name.endswith('.png') else
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        headers={'Cache-Control':'private, no-store','Content-Disposition':'attachment; filename="'+name+'"',
+                 'X-Content-Type-Options':'nosniff'})

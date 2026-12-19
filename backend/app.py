@@ -104,6 +104,8 @@ app.include_router(auth.router)
 app.include_router(reports.router)
 app.include_router(audits.router)
 from backend.routes import whatsapp_scheduler
+from backend.routes import wa_dsu
+app.include_router(wa_dsu.router)
 app.include_router(whatsapp_scheduler.router)
 app.include_router(notifications.router)
 app.include_router(oauth.router)
@@ -235,6 +237,12 @@ def get_ui(request: Request):
         with open(html_path, "r", encoding="utf-8") as f:
             return HTMLResponse(content=f.read())
     return HTMLResponse(content="<h1>AdPulse UI not found.</h1>")
+
+
+@app.get("/wa-scheduler")
+def get_wa_scheduler():
+    frontend = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frontend")
+    return FileResponse(os.path.join(frontend, "wa-scheduler.html"), headers={"Cache-Control":"no-store"})
 
 
 @app.get("/insightdesk", response_class=HTMLResponse)
