@@ -71,17 +71,6 @@ def build_updates(insights, today, existing_total, existing_days=()):
         requests.extend([_copy_format(existing_total, total_index),
                          _copy_format(3, existing_total, total_index - existing_total)])
     requests.append(_values(DAILY_TAB, 3, 1, rows))
-    freeze = max(3, last_day_row - 4)
-    requests.append({"updateSheetProperties": {
-        "properties": {"sheetId": DAILY_TAB, "gridProperties": {"frozenRowCount": freeze}},
-        "fields": "gridProperties.frozenRowCount",
-    }})
-    for start, end, hidden in ((0, 3, False), (3, freeze, True), (freeze, total_row, False)):
-        if start < end:
-            requests.append({"updateDimensionProperties": {
-                "range": {"sheetId": DAILY_TAB, "dimension": "ROWS", "startIndex": start, "endIndex": end},
-                "properties": {"hiddenByUser": hidden}, "fields": "hiddenByUser",
-            }})
     requests.extend([
         _values(MIS_TAB, 2, 1, [[f"{INCEPTION:%d %b %Y} – {today:%d %b %Y} (IST). {coverage_label}."]]),
         _values(MIS_TAB, 3, 1, [["Scope", "Result type", "Results", "Cost per result", "Amount spent"]]),
