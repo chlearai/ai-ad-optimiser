@@ -202,8 +202,8 @@ def excel(file, title, headers, widths, rows, bands=None):
     check.close()
 
 
-def draw_verified(path,now,end,total,bands,totals,counts,overlap,):
-    extra=0
+def draw_verified(path,now,end,total,bands,totals,counts,overlap,irrelevant=None):
+    extra=116 if irrelevant is not None else 0
     w,h=1080,1530+extra
     image=Image.new('RGB',(w,h),'#EFF4F8')
     d=ImageDraw.Draw(image)
@@ -243,6 +243,12 @@ def draw_verified(path,now,end,total,bands,totals,counts,overlap,):
     line(1200,'Recorded reason supported',counts['Supported'])
     line(1266,'Reason partly supported',counts['Partial'])
     line(1332,'Specific reason unverified',counts['Unverified'])
+    if irrelevant is not None:
+        n = counts.total()
+        require(0 <= irrelevant <= n and n > 0)
+        label = str(irrelevant) if irrelevant else 'none'
+        text(80,1405,f"Of the {n} {'lead' if n==1 else 'leads'} marked as Junk by DSU, {label} could be confirmed",29,'#146B70',True,limit=925)
+        text(80,1450,'as irrelevant based on the call recordings and LSQ activity history.',29,'#146B70',True,limit=925)
     text(55,1428+extra,f'Leads in both the disposition and Junk lists: {overlap}. Counts overlap.',26,'#405971')
     text(55,1480+extra,'Source · LSQ activity. Unverified findings require supporting evidence.',24,'#405971')
     image.save(path, format="PNG")
@@ -269,6 +275,7 @@ def exceptions(leads, now, assessments=None):
     """Match DSU feedback to its most recent preceding call within 15 minutes."""
     require(len({l['id'] for l in leads}) == len(leads), "Duplicate paid leads")
     review, late, reviews, junk, bands = [], [], [], [], []
+    relevance = []
     overlap = 0
     used = {}
     for lead in leads:
@@ -355,6 +362,7 @@ def exceptions(leads, now, assessments=None):
             reviews.append([len(reviews)+1,result,*who,owner,lead['stage'],why,describe(before),finding,
                             len(outbound),sum(map(answered,calls)),duration(calls),describe(calls),describe(feedback),reason])
         if lead['stage'].lower()=='junk':
+            relevance.append((assessed or {}).get('relevance'))
             overlap += int(result!='Exclude')
             prior = any(e.get('outcome','').lower()=='interested' and
                         (not close or instant(e['at'])<=instant(close['at'])) for e in feedback)
@@ -366,7 +374,9 @@ def exceptions(leads, now, assessments=None):
     names = ['Daily_Escalation','Unattempted_Above_24Hrs','Disposition_Review','Junk_Analysis']
     stamp = now.strftime('%d-%b-%Y')
     end = str(now.date()-timedelta(days=1))
-    draw_verified(buffers[0],now,end,len(leads),bands,Counter(r[1] for r in reviews),Counter(r[1] for r in junk),overlap)
+    draw_verified(buffers[0],now,end,len(leads),bands,Counter(r[1] for r in reviews),Counter(r[1] for r in junk),overlap,
+                  relevance.count('Irrelevant') if relevance and all(
+                      v in ('Irrelevant','Not confirmed') for v in relevance) else None)
     widths = [10,27,20,36,21,18]
     base = 'Sl No.|Student name|Mobile number|Email ID|Course|Lead source'
     excel(buffers[1],'Over 24 hours',(base+'|Lead created · IST|Lead owner|Hours elapsed|Current stage|Audit observation').split('|'),widths+[24,26,19,24,43],late,bands)

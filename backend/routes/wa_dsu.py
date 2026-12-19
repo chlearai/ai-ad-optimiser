@@ -127,6 +127,7 @@ class Evidence(BaseModel):
     version:str
     reference:str=Field(pattern=r'^(?:[01]\d|2[0-3]):[0-5]\d IST \d{2,3}:[0-5]\d$')
     outcome:Literal['Confirmed','Clarification','Exclude']
+    relevance:Literal['Unknown','Irrelevant','Not confirmed']='Unknown'
     support:Literal['Supported','Partial','Unverified']
 
 
@@ -137,7 +138,7 @@ def assess(body:Evidence,user=Depends(access),db=Depends(get_db)):
     if not run or run.state not in ('held','missed') or run.version!=body.version or not any(
             r.get('signature')==body.signature for r in run.review):
         raise HTTPException(409,'The evidence changed. Check the latest report.')
-    data=dict(outcome=body.outcome,support=body.support,reference=body.reference)
+    data=dict(outcome=body.outcome,support=body.support,reference=body.reference,relevance=body.relevance)
     db.merge(w.Assessment(id=body.signature,owner=user.id,at=int(now.timestamp()),
                           content=w.cipher().encrypt(json.dumps(data).encode())))
     w.log(db,now,'Owner recorded call evidence',run)

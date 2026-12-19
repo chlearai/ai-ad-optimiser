@@ -24,6 +24,15 @@ class Reports(unittest.TestCase):
                          events=[], profile=True, complete=True, notesRead=True,
                          contact={'name': '=TEST', 'email': 'test@example.invalid'}), **kw)
 
+    def test_narrative_needs_separate_review(self):
+        lead = self.lead()
+        evidence = dict(outcome='Exclude',support='Supported',reference='11:00 IST 00:02')
+        for verdict, height in [('Unknown',1530),('Not confirmed',1646),('Irrelevant',1646)]:
+            evidence['relevance'] = verdict
+            report = r.exceptions([lead],self.now,{r.case_signature(lead):evidence})
+            self.assertEqual(Image.open(BytesIO(report.files[0][1])).height,height)
+        self.assertEqual(r.rupees(104932.86188874 + 7900.66),'₹1,12,834')
+
     def test_performance(self):
         dates = [date(2026, 12, 19), date(2026, 12, 20)]
         result = r.performance({dates[0]: [], dates[1]: [self.row]}, [self.row], self.apps())

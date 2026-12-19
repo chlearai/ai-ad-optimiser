@@ -381,6 +381,7 @@ async function act(key){
        <label>Call time and audio offset<input required name="reference" placeholder="11:30 IST 00:24" pattern="([01][0-9]|2[0-3]):[0-5][0-9] IST [0-9]{2,3}:[0-5][0-9]"></label>
        <label>Disposition<select name="outcome"><option>Clarification</option><option>Confirmed</option><option value="Exclude">Exclude disproved flag</option></select></label>
        <label ${row.junk?'':'hidden'}>Reason evidence<select name="support"><option>Unverified</option><option>Partial</option><option>Supported</option></select></label>
+       <label ${row.junk?'':'hidden'}>Does the recording and LSQ history confirm the lead is irrelevant?<select name="relevance"><option value="Unknown">Insufficient evidence</option><option value="Not confirmed">Reviewed · irrelevance not confirmed</option><option value="Irrelevant">Confirmed irrelevant</option></select></label>
        <label class="row"><input style="width:auto" type="checkbox" required> I reviewed this recording.</label>
        <button type="submit" class="btn">Save evidence and refresh</button></form>`));
     return
