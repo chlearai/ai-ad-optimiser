@@ -103,6 +103,8 @@ app.include_router(chat.router)
 app.include_router(auth.router)
 app.include_router(reports.router)
 app.include_router(audits.router)
+from backend.routes import whatsapp_scheduler
+app.include_router(whatsapp_scheduler.router)
 app.include_router(notifications.router)
 app.include_router(oauth.router)
 app.include_router(crm.router)
