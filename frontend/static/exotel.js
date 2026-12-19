@@ -29,7 +29,7 @@ async function refreshExotel() {
         const connections = await response.json();
         for (const account of connections) {
             const row = rows.insertRow();
-            const display = value => value === null ? '—' : value + ' ' + account.currency;
+            const display = value => value === null ? '—' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: account.currency }).format(value);
             for (const value of [account.name, account.phones.join(', ') || account.phones_status, display(account.balance),
                 display(account.threshold), account.status]) {
                 row.insertCell().textContent = value;

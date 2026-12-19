@@ -25,7 +25,9 @@ async def list_numbers(client, base, auth):
         )
         response.raise_for_status()
         payload = response.json()
-        items = payload.get("response", payload.get("IncomingPhoneNumbers"))
+        items = payload.get("incoming_phone_numbers")
+        if items is None:
+            items = payload.get("response", payload.get("IncomingPhoneNumbers"))
         if not isinstance(items, list):
             raise ValueError("Invalid ExoPhone list")
         if not items:
@@ -40,7 +42,10 @@ async def list_numbers(client, base, auth):
             numbers[number] = None
         if len(numbers) == previous_count:
             raise ValueError("ExoPhone pagination did not advance")
-        metadata = payload.get("metadata") or payload.get("Metadata") or {}
+        # Exotel can supply a next URI even on a short final page.
+        if "incoming_phone_numbers" in payload and len(items) < int(payload.get("page_size", 100)):
+            return list(numbers)
+        metadata = payload.get("metadata") or payload.get("Metadata") or payload
         for field in ("next_page_uri", "NextPageUri"):
             if field in metadata and not metadata[field]:
                 return list(numbers)
