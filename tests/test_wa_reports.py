@@ -1,0 +1,67 @@
+import unittest
+from datetime import date, datetime, timedelta
+from io import BytesIO
+from openpyxl import load_workbook
+from PIL import Image
+from backend.services import wa_reports as r
+
+
+class Reports(unittest.TestCase):
+    now = datetime.fromisoformat('2026-12-21T08:00:00+05:30')
+    row = dict(course='B.Tech', leads=1, google_leads=1, meta_leads=0, spend=1200,
+               google_spend=1200, meta_spend=0, cpl=1200)
+    app = dict(course='B.Tech', submitted=1, google_submitted=1, meta_submitted=0, spend=1200,
+               google_spend=1200, meta_spend=0, cpa=1200)
+
+    def apps(self):
+        zero = {k: 0 if k != 'course' else 'Total' for k in self.app}
+        return dict(campus4_rows=[self.app], campus3_rows=[], other_rows=[],
+                    campus4_total=self.app, campus3_total=zero, grand_total=self.app)
+
+    def lead(self, **kw):
+        return dict(dict(id='test', program='B.Tech', source='Google', stage='Junk',
+                         date='2026-12-18', created=(self.now-timedelta(hours=72)).isoformat(),
+                         events=[], profile=True, complete=True, notesRead=True,
+                         contact={'name': '=TEST', 'email': 'test@example.invalid'}), **kw)
+
+    def test_performance(self):
+        dates = [date(2026, 12, 19), date(2026, 12, 20)]
+        result = r.performance({dates[0]: [], dates[1]: [self.row]}, [self.row], self.apps())
+        self.assertEqual(len(result.files), 4)
+        self.assertEqual(result.metrics['leads'], 1)
+        for name, data in result.files:
+            self.assertTrue(name.endswith('.png'))
+            Image.open(BytesIO(data)).verify()
+        self.assertFalse(result.review)
+        for bad in [dict(self.row, meta_spend=None), dict(self.row, spend=500), dict(self.row, leads=4)]:
+            with self.assertRaises(r.Blocked):
+                r.performance({dates[0]: [bad]}, [self.row], self.apps())
+
+    def test_exceptions(self):
+        res = r.exceptions([self.lead()], self.now)
+        self.assertEqual(len(res.files), 4)
+        self.assertEqual(res.metrics['bands'], [0, 1, 0])
+        self.assertEqual(res.metrics['overlap'], 1)
+        self.assertTrue(res.review)
+        for name, blob in res.files[1:]:
+            book = load_workbook(BytesIO(blob))
+            self.assertEqual(book.active.max_row, 2)
+            self.assertFalse(any(c.data_type=='f' for c in book.active[2]))
+            book.close()
+        self.assertEqual(r.exceptions([], self.now).metrics['paid'], 0)
+
+    def test_incomplete(self):
+        for change in [dict(contact={}),dict(complete=False),dict(profile=False),dict(events=[dict(kind='Outbound',at=None)])]:
+            with self.assertRaises(r.Blocked):
+                r.exceptions([self.lead(**change)], self.now)
+        with self.assertRaises(r.Blocked):
+            r.exceptions([self.lead(), self.lead()], self.now)
+
+    def test_conflicting_feedback(self):
+        time = self.now - timedelta(hours=1)
+        events = [dict(kind='Outbound', at=time.isoformat(), status='Answered', seconds=8),
+                  dict(kind='Feedback', at=(time+timedelta(minutes=10)).isoformat(), status='Busy')]
+        res = r.exceptions([self.lead(events=events, stage='Active')], self.now)
+        self.assertTrue(res.review)
+        self.assertEqual(res.metrics['late'], 0)
+        self.assertEqual(res.metrics['review'], 1)
