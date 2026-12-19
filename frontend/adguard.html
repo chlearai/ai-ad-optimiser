@@ -999,7 +999,7 @@
             handleOAuthResult();
             await loadWorkspaces();
             maybeShowPickerAfterConnect();
-            showMasterView('overview');
+            showMasterView(window.location.hash === '#exotel' ? 'exotel' : 'overview');
         }
 
         function applyRoleLayout(isAdmin) {

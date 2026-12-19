@@ -686,6 +686,14 @@
                 <span class="module-desc">Agent control room</span>
             </span>
         </button>
+        <button type="button" class="module-card exotel disabled" id="cardExotel" onclick="openModule('/exotel')">
+            <span class="module-status status-locked" id="statusExotel">Locked</span>
+            <span class="module-icon" aria-hidden="true">&#9742;</span>
+            <span class="module-body">
+                <span class="module-title">Exotel</span>
+                <span class="module-desc">Client balances, ExoPhone numbers and low-credit warnings</span>
+            </span>
+        </button>
     </div>
 
     <div id="authOverlay" class="overlay hidden" onclick="hideAuth(event)" style="z-index:100;">
@@ -1172,6 +1180,7 @@
                 setCardAccess('AdGuard', isAdmin || user.access_adguard);
                 setCardAccess('Sakha', isAdmin || user.access_sakha);
                 setCardAccess('MiniRobos', isAdmin || user.access_mini_robos);
+                setCardAccess('Exotel', isAdmin);
             } else {
                 if ($('userInfo')) $('userInfo').textContent = 'Not logged in';
                 if ($('loginBtn')) $('loginBtn').classList.remove('hidden');
@@ -1187,6 +1196,7 @@
                 setCardAccess('AdGuard', 'public');
                 setCardAccess('Sakha', false);
                 setCardAccess('MiniRobos', false);
+                setCardAccess('Exotel', false);
             }
         }
 
@@ -1223,7 +1233,7 @@
             alert('You do not have access to this module. Contact super admin.');
             return;
         }
-        window.location.href = url;
+        window.location.href = url === '/exotel' ? '/adguard#exotel' : url;
     }
 
     function showAuth() { $('authOverlay').classList.remove('hidden'); }
