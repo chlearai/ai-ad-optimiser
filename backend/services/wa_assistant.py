@@ -60,7 +60,7 @@ def answer(db,question,now,*,private=True):
             msg+=' '+' '.join(w.TITLES[k]+' · '+(runs[k].state if k in runs else 'not prepared')+'.' for k in w.GROUPS)
         return reply(msg,'calendar',True)
     if private and re.search(r'approval|held|hold|recording|evidence|exception|junk|blocked',q):
-        pending=[w.TITLES[k]+' · '+(r.reason or str(len(r.review))+' findings for review')
+        pending=[w.TITLES[k]+' · '+(r.reason or ('1 finding for review' if len(r.review)==1 else str(len(r.review))+' findings for review'))
                  for k,r in runs.items() if r.state in ('held','blocked','uncertain','missed')]
         return reply(' '.join(pending) or 'No unresolved report decisions in today’s queue.','review')
     if private and re.search(r'activity|brief|summari[sz]e',q):
@@ -191,7 +191,7 @@ def inbound(db,event,now,provider):
     forward=event.get('type')=='forward' or event.get('forwarded') is True
     result=reply('Forwarded context requires an explicit owner decision.') if forward else answer(db,text,now,private=False)
     state='manual' if kind in cfg.takeover else 'draft'
-    if state!='manual' and kind=='performance' and result['routine'] and not cfg.paused:
+    if state!='manual' and kind=='performance' and result['routine'] and not cfg.paused and event['ts']>cfg.resumed:
         state='queued'
     value=dict(question=text,key=key,actor=event['actor'],pinned=w.fingerprint(w.pins(kind)),**result)
     row=Message(id=ident,channel=kind,state=state,at=int(now.timestamp()),content=encode(value))

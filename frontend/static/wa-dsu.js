@@ -73,7 +73,8 @@ const drafts=()=>state.messages.filter(m=>m.state==='draft');
 const issues=()=>state.runs.filter(problem);
 const count=()=>issues().length?`<span class="counter warn">${issues().length}</span>`:'';
 const menu=()=>ctl('menu','Open navigation','menu','mobileonly');
-const live=()=>go('connect',paused?'Paused':!state.enabled?'Sending off':'Sending enabled','sample '+(!paused&&state.enabled?'active':''));
+const online=()=>state.enabled&&kinds.every(k=>state.health?.[k]);
+const live=()=>go('connect',paused?'Paused':!state.enabled?'Sending off':online()?'Sender verified':'Check sender','sample '+(!paused&&online()?'active':''));
 const pause=(s='')=>btn('pause',paused?'Resume':'Pause all',paused?'play':'pause',false,s);
 const alarm=()=>ctl('notifications','Notifications','bell',issues().length||drafts().length?'alarm':'');
 const add=()=>btn('new','Edit schedule','cal',true);
@@ -121,7 +122,7 @@ function brief(){
  if(!state.storage)return ['connect','Secure storage','Complete setup','Configure encrypted storage before preparing DSU files.','View connections'];
  if(!state.settings.through||state.calendar[0].reason==='Calendar not reviewed')return ['new','Calendar needed','Confirm working days','Review public holidays and DSU closures before scheduling.','Review calendar'];
  if(drafts().length)return ['inbox','Private draft','Review replies','A message needs your decision.','Open inbox'];
- if(!state.enabled)return ['connect','Sending is off','Check the WhatsApp sender','Prepare and inspect reports privately. Sending requires a verified connection and release approval.','View connections'];
+ if(!online())return ['connect',state.enabled?'Check sender':'Sending is off','Check the WhatsApp sender','Prepare and inspect reports privately. Sending requires a verified connection and release approval.','View connections'];
  if(paused)return ['pause','Owner controls','Automation paused','Preparation continues while outgoing messages are paused.','Review controls'];
  return ['studio','No pending decisions','DSU reports','Open Report studio to check the latest files.','Open Report studio']
 }
@@ -232,14 +233,15 @@ function closeDrawer(){active='';if(modal.open)modal.close()}
 function report(i){
  const r=run(i),kind=kinds[i],day=state.calendar[0],late=+state.now.slice(11,13)>=9;
  const filelist=(r?.files||[]).map((f,n)=>go('file'+n,tile(f.endsWith('.png')?'image':'sheet','sky',16)+info(esc(f),'Download verified version')+I('arrow',15),'lineentry')).join('');
- const review=(r?.review||[]).map(x=>`<div class="note"><b>${esc(x.course)} · ${esc(x.ref)}</b><p>${esc(x.reason)}</p><div class="hint">${x.calls||0} calls · ${x.answered||0} answered · ${x.transcript?'Transcript available':'No transcript'}</div></div>`).join('');
+ const review=(r?.review||[]).map((x,n)=>`<div class="note"><b>${esc(x.course)} · ${esc(x.ref)}</b><p>${esc(x.reason)}</p><div class="hint">${x.calls||0} calls · ${x.answered||0} answered · ${x.transcript?'Transcript available':'No transcript'}</div>${x.signature&&['held','missed'].includes(r.state)?text('audit'+n,'Record verified call evidence'):''}</div>`).join('');
  const editable=!r||['pending','blocked','ready','held','missed'].includes(r.state);
  const ready=r?.files.length&&editable&&['held','ready','missed'].includes(r.state);
  let actions='';
+ if(r?.recoverable&&state.health?.[kind]&&!paused)actions+=btn('recoverReview','Review missing files','shield',true);
  if(ready){
    if(r.state==='held'&&!late)actions+=btn('approve','Approve this version','check',true);
-   if(r.state!=='held')actions+=btn('hold','Keep on hold','pause');
-   if(late&&state.enabled&&!paused)actions+=btn('release','Review immediate send','arrow');
+   actions+=btn('hold','Keep on hold','pause');
+   if(late&&state.enabled&&state.health?.[kind]&&!paused)actions+=btn('release','Review immediate send','arrow');
  }
  if(day.active&&state.storage&&editable)actions+=btn('prepare',r?'Refresh from InsightDesk':'Prepare from InsightDesk','sync',!ready);
  if(!day.active)actions+=btn('new','Review calendar','cal');
@@ -252,6 +254,7 @@ function report(i){
  ${r?.checked?`<div class="hint">Checked ${clock(r.checked*1000)} IST · ${r.sent||0} of ${r.count||0} files accepted</div>`:''}
  ${summary.paid!=null?`<div class="note">${summary.paid} paid leads · ${summary.late} unattempted · ${summary.review} for review · ${summary.junk} Junk<br>${summary.overlap} in both review and Junk lists</div>`:summary.day?`<div class="note">${esc(summary.day)} · ${summary.leads} leads · ₹${Math.round(summary.spend).toLocaleString('en-IN')} spend</div>`:''}
  ${filelist?'<div class="stack">'+filelist+'</div>':''}
+ ${Object.keys(r?.receipts||{}).length?'<div class="note">'+Object.entries(r.receipts).map(([id,s])=>'File '+(Number(id.split('-').at(-1))+1)+' · '+esc(s)).join('<br>')+'</div>':''}
  ${review?'<div class="eyebrow">Evidence review</div>'+review+'<p class="hint">Approval preserves unverified labels. Refresh to check for new evidence.</p>':''}
  ${editable?`<div class="note">${!state.enabled?'Sending is off. ':''}${!day.active?esc(day.reason):late?'The 9 AM slot has passed. No automatic backlog delivery.':'Approval applies only to this version. The other delivery is independent.'}</div>`:''}${actions}`))
 }
@@ -260,7 +263,7 @@ function inboxItem(m){
  return `<div class="panel stack gap8" style="padding:14px">${head(groups[i],esc(m.state)+' · '+clock(m.at*1000))}
  <div class="note">${esc(m.question)}</div>${editable?`<label>Private draft<textarea id="reply-${m.id}" rows="4" maxlength="1500">${esc(m.text)}</textarea></label>
  ${btn('edit:'+m.id,'Save reviewed draft','check')+btn('dismiss:'+m.id,'Dismiss','x')}
- ${state.enabled&&!paused&&m.edited?btn('reply:'+m.id,'Review send','arrow',true):''}`:`<p>${esc(m.text)}</p>`}</div>`
+ ${state.enabled&&state.health?.[m.channel]&&!paused&&m.edited?btn('reply:'+m.id,'Review send','arrow',true):''}`:`<p>${esc(m.text)}</p>`}</div>`
 }
 function detail(key){
  active=key;
@@ -302,7 +305,7 @@ function detail(key){
  }
  if(key==='activity')return show('Activity log',head('DSU activity','Newest first · India Standard Time')+entries());
  if(key==='analytics')return show('Analytics',head('DSU replies','Accepted automatic replies only.')+`<div class="panel mt24">${chart().replaceAll('jade','sheetgraph')}</div>`);
- if(key==='connect')return base('Connections',state.enabled?'Sending enabled':'Sending off','The sender verifies the account, group and audience before submission.',
+ if(key==='connect')return base('Connections',online()?'Sender verified':state.enabled?'Check sender':'Sending off',kinds.map((k,i)=>titles[i]+' · '+(state.health?.[k]?'Verified':'Unverified')).join(' / '),
    `<div class="note">Encrypted storage · ${state.storage?'Configured':'Needs setup'}<br>WhatsApp gateway · ${state.configured?'Configured':'Needs setup'}<br>Production release · ${state.enabled?'Enabled':'Disabled'}<br>Calendar · ${state.settings.through?'Reviewed through '+state.settings.through:'Not reviewed'}</div>
    <p class="hint">Connection settings are held on the server. No WhatsApp session is stored in this browser.</p>`+text('new','Review calendar')+text('legacy','Open existing PC queue'));
  if(key==='auto')return base('Automations','DSU workflow','Two independent jobs, both in India Standard Time.',
@@ -370,6 +373,18 @@ async function act(key){
  if(key==='close')return closeDrawer();
  if(key==='legacy'){closeDrawer();return window.openWaSchedules()}
  if(key==='refresh'){closeDrawer();return refresh()}
+ if(key.startsWith('audit')){
+    const index=Number(key.slice(5)),row=run(1).review[index];
+    show('Recording review',stack(head(esc(row.course)+' · '+esc(row.ref),esc(row.reason))+
+      `<form class="stack gap16" id="assessment" data-index="${index}">
+       <p class="hint">Use this only after listening to the recording. Missing audio must stay unverified.</p>
+       <label>Call time and audio offset<input required name="reference" placeholder="11:30 IST 00:24" pattern="([01][0-9]|2[0-3]):[0-5][0-9] IST [0-9]{2,3}:[0-5][0-9]"></label>
+       <label>Disposition<select name="outcome"><option>Clarification</option><option>Confirmed</option><option value="Exclude">Exclude disproved flag</option></select></label>
+       <label ${row.junk?'':'hidden'}>Reason evidence<select name="support"><option>Unverified</option><option>Partial</option><option>Supported</option></select></label>
+       <label class="row"><input style="width:auto" type="checkbox" required> I reviewed this recording.</label>
+       <button type="submit" class="btn">Save evidence and refresh</button></form>`));
+    return
+ }
  if(key==='assistant'||key==='home'){
     history.pushState(null,'',key==='home'?'#overview':'#assistant');return navigate()
  }
@@ -402,7 +417,8 @@ async function act(key){
    }
    if(key==='release')return confirmAction(active,'Send now',titles[i]+' · '+groups[i]+'<br>Send the approved attachments within five minutes. Unverified labels stay visible.','send');
    if(['skip','reject'].includes(key))return confirmAction(active,key==='skip'?'Skip today’s report':'Reject this version',titles[i]+' will not be submitted today.','confirm-'+key);
-   if(['confirm-skip','confirm-reject','send','prepare','hold','approve'].includes(key)){
+   if(key==='recoverReview')return confirmAction(active,'Send confirmed missing files',esc(groups[i])+'<br><br>'+r.files.slice(r.sent).map(esc).join('<br>'),'recover');
+   if(['confirm-skip','confirm-reject','send','recover','hold','approve'].includes(key)){
      return command({action:key.replace('confirm-',''),kind:kinds[i],version:r?.version||''})
    }
  }
@@ -423,9 +439,22 @@ async function work(fn){
    }else notify(e.message)
  }finally{busy=false;current.forEach(b=>b.disabled=false);$('views').removeAttribute('aria-busy')}
 }
+const preparing=new Set();
+async function prepareReport(){
+ const index=keys.indexOf(active),kind=kinds[index];
+ if(!kind||preparing.has(kind))return;
+ preparing.add(kind);closeDrawer();notify('Checking InsightDesk. You can keep working.');
+ try{
+   await api('POST',root+'/control',{action:'prepare',kind});
+   if(!busy&&!modal.open)await refresh();
+   notify('Report check finished. Open Report studio for the result.')
+ }catch(e){notify(e.message)}
+ finally{preparing.delete(kind)}
+}
 document.addEventListener('click',e=>{
  if(e.target===modal){closeDrawer();return}
  const button=e.target.closest('[data-do]');
+ if(button?.dataset.do==='prepare')return prepareReport();
  if(button)work(()=>act(button.dataset.do))
 });
 document.addEventListener('input',e=>{if(e.target.matches('.composer textarea'))draft=e.target.value});
@@ -434,7 +463,11 @@ document.addEventListener('keydown',e=>{
 });
 document.addEventListener('submit',e=>{
  e.preventDefault();
- if(e.target.id==='calendarForm'){
+ if(e.target.id==='assessment'){
+    const r=run(1),item=r.review[Number(e.target.dataset.index)];
+    const data={...Object.fromEntries(new FormData(e.target)),version:r.version,signature:item.signature};
+    work(async()=>{state=await api('POST',root+'/assessment',data);draw();await prepareReport()})
+ }else if(e.target.id==='calendarForm'){
     const payload=Object.fromEntries(new FormData(e.target));
     payload.holidays=payload.holidays.trim().split(/[,\s]+/).filter(Boolean);
     work(()=>command({action:'calendar',...payload}))

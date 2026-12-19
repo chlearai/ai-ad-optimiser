@@ -4,7 +4,7 @@ The Operations Command Center opens the DSU Overview at `/wa-scheduler`. Ask AI 
 
 ## DSU commissioning
 
-1. Start with a staging database. Startup adds five `wa_dsu_` tables via SQLAlchemy. Use persistent PostgreSQL for hosting. Run the existing scheduler in the application process and install Pillow and DejaVu fonts as in the Dockerfile. Keep the service awake, including at night.
+1. Start with a staging database. Startup adds six `wa_dsu_` tables via SQLAlchemy. Use persistent PostgreSQL for hosting. Run the existing scheduler in the application process and install Pillow and DejaVu fonts as in the Dockerfile. Keep the service awake, including at night.
 2. Set `WA_DSU_OWNER_ID` to Shekhar’s verified numeric app user ID. Set a unique secret `WA_DSU_KEY` from Fernet.generate_key() in the environment. Back up that key separately. Loss of the key makes temporary files and history unreadable. Do not copy an account session into the service.
 3. Keep `WA_DSU_LIVE` unset. Confirm account 1 is DSU. Verify authorisation for the existing InsightDesk, LeadSquared and ads connections before adding working days. A reviewed calendar enables automatic **private preparation**. Set the first send date and last reviewed date, cite the Karnataka calendar and enter public holidays and DSU closures. The first run starts with the preceding day. Further workdays collect skipped daily tables, never past failures. Check the date range at renewal.
 4. Review the private activity log, run both reports and compare all exported files with DSU originals. File content is encrypted until acceptance, rejection, skip or day rollover. Inbox content is encrypted for up to 90 days. Aggregate delivery records and the redacted audit log are retained for a year. Only owners can download the current version. Files already delivered or downloaded are outside this retention policy.
@@ -20,13 +20,19 @@ All calls are JSON POSTs with sender, group, name and audience. The gateway must
 |---|---|---|
 | /verify | None | Echo all four bindings and verified equal to true only on exact match |
 | /submit | key, nameOfFile, base64 content | Echo key and status accepted or rejected-transient. Deduplicate by key across retries and restarts. Never accept two versions under one key. |
-| /receipts | keys | Map each acknowledged key to delivered only on a real delivery receipt |
+| /receipts | keys | Return accepted, delivered, rejected or uncertain per key. Only use delivered on a real receipt. Only use rejected if the key definitively did not send. |
 | /inbox | actors, since as Unix seconds | messages with key, actor, sender, group, incoming, ts, type and text. Filter at source to authorised group events only. Use type text, voice for reviewed transcripts or forward for reference material. |
 | /reply | key of the incoming message, text | Echo key and status accepted. Deduplicate by group and key. |
 
 An uncertain response or partially accepted batch stops automatic retries. Reconcile the keyed submissions with the provider before authorising recovery. Never clear a journal or replay a whole bundle. There is no automatic late catch-up. After 9 AM refresh the files and review Send now or Skip. Recheck pending decisions privately in the dashboard. The service does not infer delivery from acceptance.
 
 ## Private assistant
+
+An optional `WA_DSU_ALERT_OWNER` enables a private nudge for each urgent report state after 8:30 AM. The gateway must verify the owner and sender IDs with /verify-owner and echo both with verified set to true. Its /owner-alert endpoint must revalidate the private destination, deduplicate the key and accept only the generic task text. This alert never includes student details. Unconfigured alert routing leaves decisions in the dashboard.
+
+The scheduled LeadSquared import must complete that morning within two hours of validation. A second direct read reconciles unique paid IDs and attributes. At submission the worker checks evidence and membership again. A first attempt can begin only in the 9:00 minute. Later attempts need a confirmed temporary rejection or a new owner release.
+
+Review recordings in the authorised source. Record a verified decision with its call time and audio offset to reuse it for unchanged evidence only. A changed history requires a new decision. Approving an unverified report does not create a reusable verdict. No audio is imported automatically.
 
 Set `WA_DSU_CONTACTS` to JSON with keys performance and exceptions mapping to arrays of approved contact IDs. Empty by default. The reports group can receive verified schedule and metric answers. The Official Group always requires an edited owner reply. Messages from other contacts are excluded. Forwarding is reference only. An owner can take over a conversation or pause all hosted sending.
 

@@ -18,12 +18,13 @@ w.scrollTo=()=>{};
 w.HTMLDialogElement.prototype.showModal=function(){this.open=true};
 w.HTMLDialogElement.prototype.close=function(){this.open=false};
 const tick=()=>new Promise(done=>setImmediate(done));
-let calls=[];
+let calls=[],finish;
 w.fetch=async(url,opts)=>{
   assert(url.startsWith('/api/wa-scheduler/dsu'));
   assert.equal(opts.headers.Authorization,'Bearer test');
   const body=JSON.parse(opts.body||'{}');
   calls.push(body);
+  if(body.action==='prepare')await new Promise(done=>finish=done);
   if(body.action==='pause')state.paused=true;
   if(body.action==='approve'){
     assert.equal(body.kind,'exceptions');assert.equal(body.version,'b');
@@ -53,8 +54,11 @@ const click=async key=>{
   if(doc.querySelector('dialog[open]'))await click('close');
   await click('home');await click('new');
   assert.equal(doc.querySelector('#calendarForm textarea').value,'2026-12-25\n2026-12-26');
-  await click('close');await click('pause');await click('confirmPause');
+  await click('close');await click('perf');await click('prepare');
+  assert(!doc.querySelector('dialog[open]'));
+  await click('pause');await click('confirmPause');
   assert(state.paused);
+  finish();await tick();
   assert(!calls.some(c=>c.action==='send'));
   w.close();
   console.log('PASS DSU overview, owner state, assistant, scoped decision, pause and no live dispatch');

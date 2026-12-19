@@ -1,4 +1,7 @@
 """Private DSU workspace. The older manifest key has no access to these routes."""
+import os
+import json
+from typing import Literal
 from datetime import date, datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -22,7 +25,7 @@ def require_owner(user=Depends(get_current_user_required)):
 def access(response:Response, db=Depends(get_db), user=Depends(require_owner)):
     response.headers['Cache-Control']='private, no-store'
     account=db.get(Account,1)
-    if not account or account.name.strip().upper()!='DSU':
+    if not account or not account.is_active or account.name.strip().upper()!='DSU':
         raise HTTPException(404,'DSU account is unavailable.')
     return user
 
@@ -39,13 +42,13 @@ def snapshot(db,user,now):
                              'Public holiday or closure' if str(day) in cfg.holidays else
                              'Working day' if w.workday(cfg,day) else 'Calendar not reviewed'))
     return dict(**assistant.inbox(db,now),owner=user.full_name or user.email,client='DSU',now=now.isoformat(),
-        model=bool(assistant.os.getenv('WA_DSU_AI_MODEL')),
+        model=bool(os.getenv('WA_DSU_AI_MODEL')),health={k:w.connected(db,k,now) for k in w.GROUPS},
         paused=cfg.paused,configured=w.configured(),enabled=w.enabled(),storage=w.has_key(),
         calendar=calendar,settings=dict(start=cfg.start,through=cfg.through,source=cfg.source,
         holidays=cfg.holidays,reviewed=cfg.reviewed,revision=cfg.revision,takeover=cfg.takeover),
         runs=[dict(id=r.id,kind=r.kind,day=r.day,state=r.state,checked=r.checked,version=r.version,
                    files=[f['name'] for f in r.files] if r.payload else [],count=len(r.files),
-                   sent=r.sent,reason=r.reason,review=r.review,metrics=r.metrics) for r in runs],
+                   recoverable=w.recoverable(r),receipts=r.receipts,sent=r.sent,reason=r.reason,review=r.review,metrics=r.metrics) for r in runs],
         history=[dict(at=l.at,event=l.event,subject=l.subject) for l in history])
 
 
@@ -118,6 +121,33 @@ class Action(BaseModel):
     holidays:list[date]=Field(default_factory=list,max_length=380)
 
 
+class Evidence(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    signature:str
+    version:str
+    reference:str=Field(pattern=r'^(?:[01]\d|2[0-3]):[0-5]\d IST \d{2,3}:[0-5]\d$')
+    outcome:Literal['Confirmed','Clarification','Exclude']
+    support:Literal['Supported','Partial','Unverified']
+
+
+@router.post('/assessment')
+def assess(body:Evidence,user=Depends(access),db=Depends(get_db)):
+    now=datetime.now(w.IST)
+    run=db.query(w.Run).filter_by(day=str(now.date()),kind='exceptions').with_for_update().first()
+    if not run or run.state not in ('held','missed') or run.version!=body.version or not any(
+            r.get('signature')==body.signature for r in run.review):
+        raise HTTPException(409,'The evidence changed. Check the latest report.')
+    data=dict(outcome=body.outcome,support=body.support,reference=body.reference)
+    db.merge(w.Assessment(id=body.signature,owner=user.id,at=int(now.timestamp()),
+                          content=w.cipher().encrypt(json.dumps(data).encode())))
+    w.log(db,now,'Owner recorded call evidence',run)
+    run.state,run.reason='pending','Refresh from InsightDesk to apply the recording review.'
+    run.version,run.evidence,run.approved,run.payload='','','',None
+    run.review,run.files,run.metrics,run.window,run.retry=[],[],{},0,False
+    db.commit()
+    return snapshot(db,user,now)
+
+
 @router.post('/control')
 def control(body:Action,user=Depends(access),db=Depends(get_db)):
     now=datetime.now(w.IST)
@@ -146,9 +176,11 @@ def control(body:Action,user=Depends(access),db=Depends(get_db)):
                 cfg.takeover=sorted(chosen)
             else:
                 cfg.paused=action=='pause'
+                if not cfg.paused:
+                    cfg.resumed=int(now.timestamp())
                 if now.hour>=9:
                     for r in db.query(w.Run).filter_by(day=str(now.date()),state='ready'):
-                        r.state='missed'
+                        r.state='uncertain' if r.recovery else 'missed'
             w.log(db,now,'Owner · '+action)
             db.commit()
         else:

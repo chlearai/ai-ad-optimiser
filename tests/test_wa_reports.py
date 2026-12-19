@@ -57,6 +57,16 @@ class Reports(unittest.TestCase):
         with self.assertRaises(r.Blocked):
             r.exceptions([self.lead(), self.lead()], self.now)
 
+    def test_fresh_unique_mirror(self):
+        a,b=self.lead(),self.lead(id='test2')
+        with self.assertRaises(r.Blocked):
+            r.verify_mirror([a,a],{'test':a,'test2':b},self.now.timestamp(),self.now)
+        with self.assertRaises(r.Blocked):
+            r.verify_mirror([],{},self.now.timestamp()-7200,self.now)
+        with self.assertRaises(r.Blocked):
+            r.verify_mirror([],{},None,self.now)
+        r.verify_mirror([],{},self.now.timestamp()-30,self.now)
+
     def test_conflicting_feedback(self):
         time = self.now - timedelta(hours=1)
         events = [dict(kind='Outbound', at=time.isoformat(), status='Answered', seconds=8),
@@ -65,3 +75,15 @@ class Reports(unittest.TestCase):
         self.assertTrue(res.review)
         self.assertEqual(res.metrics['late'], 0)
         self.assertEqual(res.metrics['review'], 1)
+
+    def test_only_identical_evidence_reuses_review(self):
+        lead=self.lead()
+        pending=r.exceptions([lead],self.now)
+        signature=pending.review[0]['signature']
+        approved={signature:dict(outcome='Exclude',support='Supported',reference='Call 11:00 IST, 00:36')}
+        cleared=r.exceptions([lead],self.now,approved)
+        self.assertFalse(cleared.review)
+        self.assertEqual(cleared.metrics['review'],0)
+        self.assertEqual(cleared.metrics['junk'],1)
+        self.assertEqual(cleared.metrics['overlap'],0)
+        self.assertTrue(r.exceptions([dict(lead,callStatus='Changed')],self.now,approved).review)

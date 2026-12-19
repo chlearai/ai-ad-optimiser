@@ -260,11 +260,17 @@ def instant(value):
         raise Blocked("Invalid date in lead history") from None
 
 
-def exceptions(leads, now):
+def case_signature(lead):
+    return fingerprint({k: lead.get(k) for k in (
+        'id','stage','callStatus','events','program','source','created','submitted','leadNote')})
+
+
+def exceptions(leads, now, assessments=None):
     """Match DSU feedback to its most recent preceding call within 15 minutes."""
     require(len({l['id'] for l in leads}) == len(leads), "Duplicate paid leads")
     review, late, reviews, junk, bands = [], [], [], [], []
     overlap = 0
+    used = {}
     for lead in leads:
         created = instant(lead['created'])
         require(lead.get('profile') and lead.get('complete') and lead.get('stage') and
@@ -335,18 +341,27 @@ def exceptions(leads, now):
             finding = 'Transcript available. Recording unverified.'
         reason = next((f['reason'] for f in feedback if f.get('reason') and
                        (not close or instant(f['at'])<=instant(close['at']))),None)
-        review.append(dict(ref=fingerprint(lead['id'])[:10], course=lead['program'], reason=why,
-                           calls=len(calls), answered=sum(map(answered,calls)), transcript=bool(transcript)))
-        reviews.append([len(reviews)+1,result,*who,owner,lead['stage'],why,describe(before),finding,
-                        len(outbound),sum(map(answered,calls)),duration(calls),describe(calls),describe(feedback),reason])
+        signature = case_signature(lead)
+        assessed = (assessments or {}).get(signature)
+        if assessed:
+            used[signature]=assessed
+            result,audio=assessed['outcome'],assessed['support']
+            finding='Owner reviewed · '+assessed['reference']
+        else:
+            review.append(dict(ref=fingerprint(lead['id'])[:10], signature=signature, course=lead['program'], reason=why,
+                               junk=lead['stage'].lower()=='junk',calls=len(calls),
+                               answered=sum(map(answered,calls)), transcript=bool(transcript)))
+        if result!='Exclude':
+            reviews.append([len(reviews)+1,result,*who,owner,lead['stage'],why,describe(before),finding,
+                            len(outbound),sum(map(answered,calls)),duration(calls),describe(calls),describe(feedback),reason])
         if lead['stage'].lower()=='junk':
-            overlap += 1
+            overlap += int(result!='Exclude')
             prior = any(e.get('outcome','').lower()=='interested' and
                         (not close or instant(e['at'])<=instant(close['at'])) for e in feedback)
             junk.append([len(junk)+1,audio,*who,owner,reason,finding,
                          instant(close['at']).replace(tzinfo=None) if close else None,describe(before),
-                         'Unverified',why,sum(e['kind']=='Outbound' for e in before),sum(map(answered,before)),
-                         duration(before),'Yes' if prior else 'No',result])
+                         finding,why,sum(e['kind']=='Outbound' for e in before),sum(map(answered,before)),
+                         duration(before),'Yes' if prior else 'No','No' if result=='Exclude' else result])
     buffers = [BytesIO() for _ in range(4)]
     names = ['Daily_Escalation','Unattempted_Above_24Hrs','Disposition_Review','Junk_Analysis']
     stamp = now.strftime('%d-%b-%Y')
@@ -359,7 +374,16 @@ def exceptions(leads, now):
     excel(buffers[3],'Junk analysis','Sl No.|Reason evidence|Student name|Mobile number|Email ID|Course|Lead source|Lead owner|LSQ reason|Evidence for reason|Marked Junk · IST|Call reviewed · IST|Audio coverage|What the recording shows|Attempts by closure|Answered by closure|Logged talk by closure|Prior interest logged|Disposition review'.split('|'),[10,23]+widths[1:]+[25,36,55,24,34,38,58,21,22,25,22,24],junk)
     files = [('DSU_'+name+'_'+stamp+('.xlsx' if i else '.png'),buffers[i].getvalue()) for i,name in enumerate(names)]
     metrics = dict(paid=len(leads),late=len(late),review=len(reviews),junk=len(junk),overlap=overlap,bands=[bands.count(i) for i in range(3)])
-    return Bundle(files,metrics,review,fingerprint([leads,metrics]))
+    return Bundle(files,metrics,review,fingerprint([leads,metrics,used]))
+
+
+def verify_mirror(paid,live,stamp,now):
+    require(stamp and 0<=now.timestamp()-stamp<7200 and datetime.fromtimestamp(stamp,IST).date()==now.date(),
+            'A successful LeadSquared sync from the past two hours is required.')
+    ids = {item['id'] for item in paid}
+    require(len(ids)==len(paid) and ids==set(live) and
+            all(all(item[k]==live[item['id']][k] for k in ('program','source','date','created','submitted'))
+                for item in paid),'InsightDesk and LeadSquared differ. Refresh the mirror.')
 
 
 def cohort(db, account, day):
@@ -367,6 +391,7 @@ def cohort(db, account, day):
     from types import SimpleNamespace
     import requests
     from backend.db.models import LeadSquaredLead
+    from backend.services.wa_dsu import Check
     from backend.services import dsu_intelligence as intel, lsq_mirror as mirror
     end = str(day-timedelta(days=1))
     key, secret, base = mirror._get_lsq_credentials(account)
@@ -404,9 +429,8 @@ def cohort(db, account, day):
     db.expire_all()
     rows = db.query(LeadSquaredLead).filter(LeadSquaredLead.account_id==1,LeadSquaredLead.created_on.between(START,end)).all()
     paid = [p for row in rows if (p:=intel.paid(row))]
-    require(len(paid)==len(live) and all(item['id'] in live and all(item[k]==live[item['id']][k]
-            for k in ('program','source','date','created','submitted')) for item in paid),
-            "InsightDesk and LeadSquared differ. Refresh the mirror.")
+    marker=db.get(Check,'lsq')
+    verify_mirror(paid,live,marker.checked if marker else None,datetime.now(IST))
     return [live[k] for k in sorted(live)]
 
 
@@ -424,7 +448,13 @@ def build(db, kind, day, dates, asof):
             require(history.get('id')==item['id'])
             return {**item, **history}
         with ThreadPoolExecutor(max_workers=3) as pool:
-            return exceptions(list(pool.map(enrich,leads)),asof)
+            enriched=list(pool.map(enrich,leads))
+        from backend.services.wa_dsu import Assessment, cipher
+        signatures=[case_signature(l) for l in enriched]
+        decisions={a.id:json.loads(cipher().decrypt(a.content)) for a in
+                   db.query(Assessment).filter(Assessment.id.in_(signatures),
+                   Assessment.owner==int(os.environ['WA_DSU_OWNER_ID'])).all()}
+        return exceptions(enriched,asof,decisions)
     end = str(day-timedelta(days=1))
     daily = {d: dsu.fetch_dsu_daily_range(str(d),str(d)) for d in dates}
     cumulative = dsu.fetch_dsu_cumulative_range(START,end)

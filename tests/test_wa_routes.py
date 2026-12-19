@@ -23,7 +23,7 @@ class Routes(TestCase):
         self.enterContext(patch.dict(os.environ,dict(WA_DSU_OWNER_ID='17',WA_DSU_KEY=Fernet.generate_key().decode(),
             WA_DSU_LIVE='',WA_DSU_AI_MODEL='',WA_DSU_GATEWAY='')))
         engine=create_engine('sqlite://',poolclass=StaticPool,connect_args={'check_same_thread':False})
-        for cls in (User,Account,w.Run,w.Settings,w.Log,a.Message):
+        for cls in (User,Account,w.Run,w.Settings,w.Log,w.Assessment,w.Check,a.Message):
             cls.__table__.create(engine)
         self.db=Session(engine)
         self.addCleanup(self.db.close)
@@ -63,3 +63,20 @@ class Routes(TestCase):
         self.assertTrue(self.client.post(self.path+'/control',headers=self.auth(),json=data).json()['paused'])
         self.assertEqual(self.client.post(self.path+'/control',headers=self.auth(),json=data).status_code,409)
         self.assertEqual(self.client.post(self.path+'/control',headers=self.auth(),json=dict(data,client='DSI')).status_code,422)
+
+    def test_recording_review(self):
+        from datetime import datetime
+        run=w.init_run(self.db,'exceptions',datetime.now(w.IST).date())
+        run.version='old'
+        run.state='held'
+        run.review=[{'signature':'abc','junk':True}]
+        self.db.commit()
+        command=dict(version='old',signature='abc',reference='11:30 IST 00:24',
+                     outcome='Confirmed',support='Partial')
+        url=self.path+'/assessment'
+        self.assertEqual(self.client.post(url,headers=self.auth(18),json=command).status_code,403)
+        self.assertEqual(self.client.post(url,headers=self.auth(),json=dict(command,reference='')).status_code,422)
+        self.assertEqual(self.client.post(url,headers=self.auth(),json=command).status_code,200)
+        self.assertEqual(self.client.post(url,headers=self.auth(),json=command).status_code,409)
+        self.assertEqual(run.state,'pending')
+        self.assertNotIn(b'Partial',self.db.get(w.Assessment,'abc').content)

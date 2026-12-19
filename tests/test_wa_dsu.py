@@ -19,7 +19,7 @@ class Workflow(TestCase):
         env.start()
         self.addCleanup(env.stop)
         engine = create_engine('sqlite://')
-        for model in [w.Run,w.Settings,w.Log]:
+        for model in [w.Run,w.Settings,w.Log,w.Check,w.Assessment]:
             model.__table__.create(engine)
         self.db = Session(engine)
         self.addCleanup(self.db.close)
@@ -33,6 +33,7 @@ class Workflow(TestCase):
         self.provider.identity.return_value=True
         self.provider.send.return_value='accepted'
         self.pack=w.Bundle([('daily.png',b'private'),('cum.png',b'2'),('app.png',b'3')], {}, [], 'v1')
+        self.enterContext(patch.object(w,'build',side_effect=lambda *args:self.pack))
 
     def prep(self, kind='performance'):
         with patch.object(w,'build',return_value=self.pack):
@@ -147,3 +148,85 @@ class Workflow(TestCase):
         self.db.commit()
         with self.assertRaises(w.Blocked):
             w.protected_files(run)
+
+    def test_explicit_hold_survives_regeneration(self):
+        run=self.prep()
+        w.decision(self.db,run,'hold',run.version,self.now)
+        self.pack.evidence='changed'
+        self.prep()
+        self.assertEqual(run.state,'held')
+
+    def test_late_refresh_needs_send_now(self):
+        self.now=self.now.replace(hour=9,minute=1)
+        run=self.prep()
+        with patch.object(w,'enabled',return_value=True):
+            w.dispatch(self.db,run,self.now,self.provider)
+            self.provider.send.assert_not_called()
+            self.assertEqual(run.state,'missed')
+
+    def test_release_revalidates(self):
+        self.now=self.now.replace(minute=56)
+        self.pack.review=[{'reason':'Unverified'}]
+        run=self.prep('exceptions')
+        w.decision(self.db,run,'approve',run.version,self.now)
+        with patch.object(w,'enabled',return_value=True),patch.object(w,'build',side_effect=w.Blocked('Missing contact')):
+            w.dispatch(self.db,run,self.now+timedelta(minutes=4),self.provider)
+        self.provider.send.assert_not_called()
+        self.assertEqual(run.state,'blocked')
+
+    def test_receipt_after_timeout(self):
+        self.now=self.now.replace(minute=56)
+        run=self.prep()
+        self.provider.send.side_effect=['accepted',TimeoutError()]
+        keys=[run.id+'-0',run.id+'-1']
+        self.provider.call.return_value={keys[0]:'delivered',keys[1]:'accepted'}
+        with patch.object(w,'enabled',return_value=True),patch.object(w,'Gateway',return_value=self.provider):
+            w.dispatch(self.db,run,self.now+timedelta(minutes=4),self.provider)
+            w.tick(self.db,self.now.replace(hour=9,minute=10),'performance')
+        self.assertEqual(self.provider.call.call_args.args[1]['keys'],keys)
+        self.assertEqual(run.sent,2)
+        self.assertEqual(run.state,'uncertain')
+
+    def test_health_requires_identity(self):
+        with patch.object(w,'enabled',return_value=True):
+            self.provider.identity.return_value=False
+            self.assertFalse(w.healthy('performance',self.provider))
+
+    def test_two_sessions(self):
+        self.now=self.now.replace(minute=56)
+        run=self.prep()
+        with Session(self.db.bind) as other, patch.object(w,'enabled',return_value=True):
+            stale=other.get(w.Run,run.id)
+            due=self.now+timedelta(minutes=4)
+            w.dispatch(self.db,run,due,self.provider)
+            w.dispatch(other,stale,due,self.provider)
+            self.assertEqual(self.provider.send.call_count,3)
+
+    def test_private_alert_deduplication(self):
+        self.pack.review=[{'reason':'Missing call recording'}]
+        self.prep('exceptions')
+        with patch.object(w,'enabled',return_value=True),patch.dict(os.environ,{'WA_DSU_ALERT_OWNER':'owner'}):
+            self.provider.call.side_effect=[{'verified':True,'owner':'owner','sender':'one'},{'status':'accepted'}]
+            w.alert_owner(self.db,self.now.replace(minute=30),self.provider)
+            w.alert_owner(self.db,self.now.replace(minute=31),self.provider)
+        self.assertEqual(self.provider.call.call_count,2)
+        self.assertNotIn('recording',str(self.provider.call.call_args))
+
+    def test_recovery_only_after_reconciliation(self):
+        self.now=self.now.replace(minute=56)
+        run=self.prep()
+        due=self.now+timedelta(minutes=4)
+        later=due+timedelta(minutes=10)
+        self.provider.send.side_effect=['accepted',TimeoutError(),'accepted','accepted']
+        with patch.object(w,'enabled',return_value=True),patch.object(w,'Gateway',return_value=self.provider):
+            w.dispatch(self.db,run,due,self.provider)
+            with self.assertRaises(w.Blocked):
+                w.decision(self.db,run,'recover',run.version,due)
+            self.provider.call.return_value={run.id+'-0':'delivered',run.id+'-1':'rejected'}
+            w.tick(self.db,later,'performance')
+            w.probe(self.db,later)
+            w.decision(self.db,run,'recover',run.version,later)
+            w.dispatch(self.db,run,later,self.provider)
+        self.assertEqual([c.args[2] for c in self.provider.send.call_args_list],
+                         ['daily.png','cum.png','cum.png','app.png'])
+        self.assertEqual(run.state,'accepted')

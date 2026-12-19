@@ -789,6 +789,9 @@ def _sync_lsq_leads_for_account(account_id: int):
     db = SessionLocal()
     try:
         result = sync_account_leads(account_id, db=db)
+        if account_id == 1 and result.get("synced_count") is not None and not result.get("error"):
+            from backend.services.wa_dsu import Check, IST
+            db.merge(Check(name="lsq",checked=int(datetime.now(IST).timestamp()),binding="DSU"))
         logger.info(f"LSQ sync account {account_id}: {result}")
         db.commit()
     except Exception as e:

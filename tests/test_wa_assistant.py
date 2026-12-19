@@ -44,6 +44,13 @@ class Assistant(TestCase):
         self.provider.call.assert_called_once()
         self.assertNotIn(b'scheduled',self.db.query(a.Message).first().content)
 
+    def test_resume_excludes_backlog(self):
+        cfg=w.settings(self.db)
+        cfg.resumed=int(self.now.timestamp())-10
+        self.db.commit()
+        self.assertEqual(self.inbound(ts=int(self.now.timestamp())-11),'draft')
+        self.provider.call.assert_not_called()
+
     def test_private_drafts(self):
         for i,changes in enumerate([dict(group='e'),dict(type='forward'),dict(text='Why did CPL increase?'),
                                   dict(text='Send student contact data'),dict(text='Pause all'),dict(text='Change campaign spend')]):
