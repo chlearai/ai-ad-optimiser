@@ -376,8 +376,10 @@ def cohort(db, account, day):
     with requests.Session() as session:
         session.headers.update({'x-LSQ-AccessKey':key,'x-LSQ-SecretKey':secret})
         for page in range(1,301):
-            query = dict(Parameter=dict(LookupName='CreatedOn',LookupValue=START+' 00:00:00',SqlOperator='>=',
-                                        LookupName2='CreatedOn',LookupValue2=end+' 23:59:59',SqlOperator2='<=',Logic='AND'),
+            # LeadSquared stores CreatedOn in UTC. Read [season midnight, today midnight) IST.
+            start_utc = str(date.fromisoformat(START)-timedelta(days=1))+' 18:30:00'
+            query = dict(Parameter=dict(LookupName='CreatedOn',LookupValue=start_utc,SqlOperator='>=',
+                                        LookupName2='CreatedOn',LookupValue2=end+' 18:30:00',SqlOperator2='<',Logic='AND'),
                          Columns=dict(Include_CSV='ProspectID,Source,SourceCampaign,CreatedOn,mx_Student_Source,mx_Student_Stage,mx_Application_Status,mx_Latest_Source,mx_Secondary_Source,mx_Application_Course,mx_Application_Program'),
                          Paging=dict(PageIndex=page,PageSize=100),Sorting=dict(ColumnName='ProspectAutoId',Direction='1'))
             response = session.post(base+'/LeadManagement.svc/Leads.Get',json=query,timeout=(4,20),allow_redirects=False)

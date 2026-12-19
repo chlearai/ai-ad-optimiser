@@ -8,6 +8,7 @@ from backend.db.database import get_db
 from backend.db.models import Account
 from backend.routes.auth import get_current_user_required
 from backend.services import wa_dsu as w
+from backend.services import wa_assistant as assistant
 
 router = APIRouter(prefix='/api/wa-scheduler/dsu',tags=['WA Scheduler'])
 
@@ -37,7 +38,8 @@ def snapshot(db,user,now):
         calendar.append(dict(date=str(day),active=w.workday(cfg,day),reason='Sunday' if day.weekday()==6 else
                              'Public holiday or closure' if str(day) in cfg.holidays else
                              'Working day' if w.workday(cfg,day) else 'Calendar not reviewed'))
-    return dict(owner=user.full_name or user.email,client='DSU',now=now.isoformat(),
+    return dict(**assistant.inbox(db,now),owner=user.full_name or user.email,client='DSU',now=now.isoformat(),
+        model=bool(assistant.os.getenv('WA_DSU_AI_MODEL')),
         paused=cfg.paused,configured=w.configured(),enabled=w.enabled(),storage=w.has_key(),
         calendar=calendar,settings=dict(start=cfg.start,through=cfg.through,source=cfg.source,
         holidays=cfg.holidays,reviewed=cfg.reviewed,revision=cfg.revision,takeover=cfg.takeover),
@@ -50,6 +52,58 @@ def snapshot(db,user,now):
 @router.get('')
 def overview(user=Depends(access),db=Depends(get_db)):
     return snapshot(db,user,datetime.now(w.IST))
+
+
+class Command(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    text:str=Field(min_length=1,max_length=2000)
+
+
+@router.post('/ask')
+def ask(body:Command,user=Depends(access),db=Depends(get_db)):
+    if not body.text.strip():
+        raise HTTPException(422,'Enter a question')
+    return assistant.owner_ask(db,body.text.strip(),datetime.now(w.IST))
+
+
+class Reply(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    action:str
+    revision:str
+    text:str=Field(default='',max_length=1500)
+
+
+@router.post('/messages/{ident}')
+def respond(ident:str,body:Reply,user=Depends(access),db=Depends(get_db)):
+    now=datetime.now(w.IST)
+    row=db.query(assistant.Message).filter_by(id=ident).with_for_update().first()
+    if not row:
+        raise HTTPException(404,'Conversation unavailable')
+    try:
+        value=assistant.decode(row)
+        w.require(body.revision==w.fingerprint(value),'Draft changed. Refresh first.')
+        if body.action=='delete':
+            w.require(row.channel=='owner','Only private conversation history can be deleted here')
+            db.delete(row)
+        else:
+            w.require(row.state in ('draft','manual') and row.channel in w.GROUPS,'Reply already handled')
+            if body.action=='dismiss':
+                row.state='dismissed'
+            elif body.action=='edit':
+                w.require(body.text.strip(),'Enter your reply')
+                row.content=assistant.encode(dict(value,text=body.text.strip(),edited=True))
+                row.state='draft'
+            elif body.action=='send':
+                w.require(row.state=='draft' and value.get('edited') and now.timestamp()-row.at<86400,
+                          'Save a reviewed reply to a recent message first.')
+                assistant.submit_reply(db,row,now,w.Gateway(),manual=True)
+            else:
+                raise w.Blocked('Unknown action')
+        db.commit()
+        return snapshot(db,user,now)
+    except w.Blocked as exc:
+        db.rollback()
+        raise HTTPException(409,str(exc)) from None
 
 
 class Action(BaseModel):

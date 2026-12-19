@@ -84,7 +84,7 @@ def start_scheduler():
     _scheduler.add_job(mini_robos.queue_daily_summary, "cron", hour=9, minute=0, timezone=mini_robos.IST,
                        id="mini_robos_daily_summary", max_instances=1, coalesce=True, replace_existing=True)
     from backend.services import wa_dsu
-    for kind in wa_dsu.GROUPS:
+    for kind in [*wa_dsu.GROUPS, 'inbox']:
         _scheduler.add_job(wa_dsu.scheduled, 'cron', second=0, args=[kind],
                            id='wa_dsu_'+kind, timezone=wa_dsu.IST,
                            replace_existing=True, coalesce=True, max_instances=1, misfire_grace_time=45)

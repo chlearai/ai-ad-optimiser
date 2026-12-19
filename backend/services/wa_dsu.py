@@ -377,6 +377,10 @@ def scheduled(kind):
             account=db.get(Account,1)
             if not (owner_ok(db.get(User,int(owner))) and account and account.name.strip().upper()=='DSU'):
                 return
-            tick(db,now,kind)
+            if kind=='inbox':
+                from backend.services.wa_assistant import poll
+                poll(db,now)
+            else:
+                tick(db,now,kind)
     except Exception as exc:
         logger.warning('DSU %s job stopped safely (%s)',kind,type(exc).__name__)
