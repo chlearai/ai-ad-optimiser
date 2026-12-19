@@ -14,6 +14,7 @@ from backend.routes.auth import get_current_user_required
 from backend.services.adguard_subscription import allowance, operations, next_period, access_reason
 from backend.services.adguard_support_ops import ticket_dict, ticket_operations
 from backend.services.activity_log import log_activity
+from backend.services.exotel_balances import connections as exotel_connections
 
 router = APIRouter()
 
@@ -287,3 +288,9 @@ def update_sla(req: SlaSettings, db: Session = Depends(get_db), user: User = Dep
     db.commit()
     record(db, user, 'Support response targets updated', 'sla', 'Updated response targets for future ticket clocks')
     return {'hours_by_plan':req.hours_by_plan}
+
+
+@router.get('/admin/exotel')
+async def get_exotel_balances(user=Depends(get_current_user_required)):
+    require_admin(user)
+    return await exotel_connections()
