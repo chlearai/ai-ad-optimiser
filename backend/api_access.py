@@ -72,6 +72,11 @@ def authorize_api(request: Request, user=Depends(get_current_user)):
     method = request.method
     if (method, path) in PUBLIC_ROUTES:
         return
+    if (method, path) == ("POST", "/api/wa-scheduler/{ident}/sender"):
+        # Registered PCs use the per-delivery key checked by the sender handler.
+        # Never grant a sender session access to the list or schedule controls.
+        if request.headers.get("X-Delivery-Key"):
+            return
     if (method, path) == ("GET", "/api/mini-robos/agents/{slug}/config"):
         return  # The private config handler requires a key scoped to the requested agent.
     require_user(user)
