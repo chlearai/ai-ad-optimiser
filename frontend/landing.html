@@ -264,8 +264,9 @@
             position: relative;
             overflow: hidden;
         }
-        .module-card.sakha, .module-card.mini-robos { text-align: left; font: inherit; }
-        .module-card.sakha .module-title, .module-card.sakha .module-desc,
+        #waQueue { --bg-card:var(--color-bg-card); --text-muted:var(--color-text-secondary); }
+        .module-card.wa-scheduler, .module-card.mini-robos { text-align: left; font: inherit; }
+        .module-card.wa-scheduler .module-title, .module-card.wa-scheduler .module-desc,
         .module-card.mini-robos .module-title, .module-card.mini-robos .module-desc { display: block; }
         .module-card:hover {
             border-color: var(--color-border-strong);
@@ -670,12 +671,12 @@
                 <div class="module-desc">Lead Integrity Gatekeeper for Google Ads lead forms — scores, filters junk, and pushes verified leads to your CRM.</div>
             </div>
         </div>
-        <button type="button" class="module-card sakha disabled" id="cardSakha" onclick="openModule('/sakha')">
-            <span class="module-status status-locked" id="statusSakha">Locked</span>
-            <span class="module-icon" aria-hidden="true">&#9673;</span>
+        <button type="button" class="module-card wa-scheduler disabled" id="cardWaScheduler" onclick="openModule('/wa-scheduler')">
+            <span class="module-status status-locked" id="statusWaScheduler">Locked</span>
+            <span class="module-icon" aria-hidden="true">💬</span>
             <span class="module-body">
-                <span class="module-title">Sakha</span>
-                <span class="module-desc">Lead-to-booking command centre</span>
+                <span class="module-title">WA Scheduler</span>
+                <span class="module-desc">Manage DSU reports, WhatsApp conversations and private approvals.</span>
             </span>
         </button>
         <button type="button" class="module-card mini-robos disabled" id="cardMiniRobos" onclick="openModule('/auto-agents')">
@@ -1170,7 +1171,7 @@
                 setCardAccess('InsightDesk', isAdmin || user.access_insightdesk);
                 setCardAccess('RevenueOps', isAdmin || user.access_revenueops);
                 setCardAccess('AdGuard', isAdmin || user.access_adguard);
-                setCardAccess('Sakha', isAdmin || user.access_sakha);
+                setCardAccess('WaScheduler', isAdmin);
                 setCardAccess('MiniRobos', isAdmin || user.access_mini_robos);
             } else {
                 if ($('userInfo')) $('userInfo').textContent = 'Not logged in';
@@ -1185,7 +1186,7 @@
                 setCardAccess('InsightDesk', false);
                 setCardAccess('RevenueOps', false);
                 setCardAccess('AdGuard', 'public');
-                setCardAccess('Sakha', false);
+                setCardAccess('WaScheduler', false);
                 setCardAccess('MiniRobos', false);
             }
         }

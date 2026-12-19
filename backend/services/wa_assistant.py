@@ -217,7 +217,7 @@ def inbox(db,now):
             except Exception:
                 continue
             data.append(dict(id=row.id,at=row.at,channel=row.channel,state=row.state,question=value['question'],
-                             text=value['text'],action=value['action'],revision=w.fingerprint(value)))
+                             text=value['text'],edited=bool(value.get('edited')),action=value['action'],revision=w.fingerprint(value)))
     start=int(now.replace(hour=0,minute=0,second=0,microsecond=0).timestamp())
     trend=[0]*14
     for (stamp,) in db.query(Message.at).filter(Message.state=='accepted',Message.at>=start-13*86400):

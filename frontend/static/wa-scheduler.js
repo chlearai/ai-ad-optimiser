@@ -19,7 +19,7 @@ window.openWaSchedules = async function () {
     #waQueue aside{display:grid;gap:9px;justify-items:end}
     #waQueue section{max-width:100%;min-width:0}
     </style>
-    <header><div><h2>WhatsApp Scheduler</h2><small>InsightDesk · One-time report deliveries · IST</small></div>
+    <header><div><h2>WhatsApp Scheduler</h2><small>One-time report deliveries · IST</small></div>
     <button class="btn btn-secondary" data-close>Close</button></header>
     <nav><select aria-label="Filter by account"><option value="">All accounts</option></select>
     <button class="btn btn-secondary" data-refresh>Refresh</button></nav>

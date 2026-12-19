@@ -990,7 +990,6 @@
                     <button id="syncLeadsBtn" class="btn btn-primary" onclick="syncLeadsNow()" disabled title="Sync LeadSquared leads for the selected Client/Brand" style="display:none;">
                         ↻ Sync Leads Now
                     </button>
-                    <button class="btn btn-secondary hidden" id="waSchedules" onclick="openWaSchedules()">WhatsApp Scheduler</button>
                     <a href="/" class="btn btn-secondary">Back to Dashboard</a>
                     <button class="btn btn-secondary hidden" id="misActivityHistoryBtn" onclick="window.location.href='/adpulse?open_activity_history=1'">Activity History</button>
                 </div>
@@ -4843,7 +4842,6 @@
             api('GET', '/auth/me').then(u => {
                 if (u && (u.role === 'admin' || u.role === 'superadmin')) {
                     const ahBtn = document.getElementById('misActivityHistoryBtn');
-                    document.getElementById('waSchedules').classList.remove('hidden');
                     if (ahBtn) ahBtn.classList.remove('hidden');
                 }
             }).catch(() => {});
@@ -4851,7 +4849,6 @@
     });
 
     </script>
-    <script src="/static/wa-scheduler.js"></script>
     <script>
     // Swallow browser-extension message-channel errors that leak into our page
     window.addEventListener('unhandledrejection', (e) => {
