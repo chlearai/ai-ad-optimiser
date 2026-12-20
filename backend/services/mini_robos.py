@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from backend.db.database import SessionLocal
 from backend.db.mini_robos_models import RoboAgent, RoboAlert, RoboAgentKey, RoboAgentVersion, RoboAudit, RoboIncident, RoboRun, utcnow
 from backend.db.models import Account
-from backend.services import dsi_report_robo, dsu_report_robo
+from backend.services import dsi_report_robo, dsu_report_robo, mantri_new_lead
 
 
 logger = logging.getLogger("AdOptima")
@@ -46,10 +46,13 @@ PREVIOUS_SEED_NAMES = {
     "saburi-ply-mis": "Saburi Ply MIS (WhatsApp)",
 }
 REPORT_PROMPTS = {
+    mantri_new_lead.SLUG: mantri_new_lead.PROMPT,
     dsi_report_robo.SLUG: dsi_report_robo.PROMPT,
     dsu_report_robo.SLUG: dsu_report_robo.PROMPT,
 }
 SEEDS = (
+    (mantri_new_lead.SLUG, "Mantri New lead agent", "lead_routing", "windows_task", "Mantri Developers", None,
+     mantri_new_lead.RULE),
     (dsu_report_robo.SLUG, "DSU Reports", "reporting", "on_demand", "DSU", None,
      "Generate Course Performance, Applications, Budget, and Monthly Summary in one workbook."),
     (dsi_report_robo.SLUG, "DSI Reports", "reporting", "on_demand", "DSI", None,
@@ -189,6 +192,8 @@ def seed_agents(db, scheduler):
                 agent.account_id = account
             if ref:
                 agent.schedule = schedule
+        if slug == mantri_new_lead.SLUG:
+            mantri_new_lead.install(db, agent)
         if agent.paused and ref in jobs:
             scheduler.pause_job(ref)
     db.commit()

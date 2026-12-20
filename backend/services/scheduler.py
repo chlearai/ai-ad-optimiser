@@ -89,6 +89,9 @@ def start_scheduler():
             mini_robos.seed_agents(db, _scheduler)
     except Exception:
         logger.warning("Mini Robos agent seeding failed")
+    from backend.services.mantri_new_lead import scan
+    _scheduler.add_job(scan, "interval", seconds=15, id="mantri_lead_sheet_scan",
+                       coalesce=True, max_instances=1, replace_existing=True)
     mini_robos.start_event_worker()
     _scheduler.add_listener(mini_robos.listen, EVENT_JOB_SUBMITTED | EVENT_JOB_EXECUTED | EVENT_JOB_ERROR | EVENT_JOB_MISSED)
     _scheduler.add_job(mini_robos.watchdog, "interval", minutes=5, id="mini_robos_watchdog", max_instances=1, coalesce=True)

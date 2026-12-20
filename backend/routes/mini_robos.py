@@ -557,3 +557,31 @@ def list_audit(agent=Depends(viewed_agent), db: Session = Depends(get_db), page:
         (page - 1) * 25
     ).limit(26).all()
     return {"audit": [expose(row, "who action detail at") for row in rows[:25]], "has_next": len(rows) > 25}
+
+
+class SheetReceipt(BaseModel):
+    accepted: list[str] = Field(default_factory=list, max_length=100)
+    failed: bool = False
+
+
+@router.post("/mantri-new-lead/poll")
+def mantri_poll(request: Request, response: Response, receipt: SheetReceipt | None = None,
+                db: Session = Depends(get_db)):
+    from backend.services.mantri_new_lead import SLUG, poll
+    expected = os.getenv("MANTRI_SNAPSHOT_HASH", "").strip()
+    raw = request.headers.get("X-Mantri-Sender", "")
+    if not raw or not compare_digest(sha256(raw.encode()).hexdigest(), expected):
+        raise HTTPException(401, "Invalid sender")
+    response.headers["Cache-Control"] = "no-store"
+    agent = db.query(RoboAgent).filter_by(slug=SLUG).one_or_none()
+    if not agent or not agent.account_id or agent.paused:
+        return {"state": "paused"}
+    owner = db.get(Account, agent.account_id)
+    if not owner or owner.name.strip().casefold() != "mantri developers":
+        return {"state": "paused"}
+    receipt = receipt or SheetReceipt()
+    try:
+        return poll(db, agent, receipt.accepted, receipt.failed)
+    except Exception:
+        db.rollback()
+        raise HTTPException(503, "Sheet temporarily unavailable") from None
