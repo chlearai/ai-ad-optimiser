@@ -26,7 +26,10 @@ def start_scheduler():
     if _scheduler and _scheduler.running:
         return
     _scheduler = BackgroundScheduler()
-    from backend.services.webcity_verify import verify
+    from backend.services.webcity_verify import verify, test_private
+    if datetime.now(timezone.utc).date() == date(2026, 12, 20):
+        _scheduler.add_job(test_private, 'date', run_date=datetime.now(timezone.utc)+timedelta(seconds=35),
+                           id='webcity_wa_test', replace_existing=True, misfire_grace_time=300)
     _scheduler.add_job(verify, 'cron', year=2026, month=12, day=21, hour=6, minute=15,
                        timezone='Asia/Kolkata', id='verify_webcity_20261220',
                        replace_existing=True, max_instances=1, misfire_grace_time=3600)
