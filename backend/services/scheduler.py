@@ -26,6 +26,10 @@ def start_scheduler():
     if _scheduler and _scheduler.running:
         return
     _scheduler = BackgroundScheduler()
+    from backend.services.webcity_spend import run as webcity_spend
+    _scheduler.add_job(webcity_spend, 'cron', hour=6, minute=0, timezone='Asia/Kolkata',
+                       id='webcity_meta_spend', replace_existing=True, max_instances=1,
+                       coalesce=True, misfire_grace_time=3600)
     # Recalculate schedules every minute
     _scheduler.add_job(_reschedule_all, 'interval', minutes=1, id='schedule_refresher', replace_existing=True)
     # Auto-refresh live account metrics every 10 minutes

@@ -58,6 +58,8 @@ SEEDS = (
      "Send the Saburi Ply MIS to WhatsApp at 09:15, 13:15 and 17:15 IST."),
     ("saburi-fb-insta", "Saburi FB and Insta Robo", "data_sync", "external_worker", "Saburi Plywood", None,
      "Track Facebook and Instagram lead processing for Saburi Plywood."),
+    ("webcity-meta-spend", "Webcity Meta spend", "data_sync", "ops_app_job", "Mantri Developers", "webcity_meta_spend",
+     "Verify yesterday's Meta spend in INR. Fill only the matching Inputs C and verify the existing PPC MIS G link."),
     ("mantri-mis-refresh", "Mantri MIS refresh", "data_sync", "ops_app_job", "Mantri Developers", "daily_mantri_mis_refresh",
      "Refresh the Serenity project’s daily Meta and Google MIS snapshots through yesterday."),
     ("mantri-webcity-daily-wa-mis", "Webcity Daily WA MIS", "whatsapp_report", "whatsapp_cloud", "Mantri Developers", None,
