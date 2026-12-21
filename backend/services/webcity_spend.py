@@ -22,6 +22,13 @@ def locate(sheet, day):
             11 if sheet.title == 'PPC MIS' else 1):
         if isinstance(value, datetime):
             value = value.date()
+        if isinstance(value, str):
+            for fmt in ('%d %b %Y', '%Y-%m-%d'):
+                try:
+                    value = datetime.strptime(value.strip(), fmt).date()
+                    break
+                except ValueError:
+                    continue
         if value == day:
             hits.append(i)
     if len(hits) != 1:
@@ -36,7 +43,12 @@ def prepare(raw, day, amount, google=False):
     book = load_workbook(io.BytesIO(raw), read_only=True)
     try:
         inputs, ppc = book['Inputs'], book['PPC MIS']
-        i, j = locate(inputs, day), locate(ppc, day)
+        cached = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+        try:
+            i = locate(cached['Inputs'], day)
+            j = locate(cached['PPC MIS'], day)
+        finally:
+            cached.close()
         if google and (inputs['E29'].value != 'Google spend (₹)' or ppc['C6'].value != 'Google Ads'):
             raise ValueError('Check Google headers')
         if not google and ppc['F6'].value not in ('Meta CRM','Meta Ads'):
@@ -167,7 +179,12 @@ def run():
         run_meta()
         meta = 'Meta verified'
     except Exception as exc:
-        meta = 'Meta failed: '+type(exc).__name__
+        reason = str(exc) if isinstance(exc, ValueError) and str(exc).startswith((
+            'Inputs: expected','PPC MIS: expected','Check Meta','PPC spend link',
+            'Conflicting Inputs','Missing or ambiguous','Check spend','Invalid spend',
+            'Expected one formatted','Cannot verify workbook','Unexpected cell type'
+        )) else type(exc).__name__
+        meta = 'Meta failed: '+reason
         errors.append(meta)
     try:
         google = run_google(day)
