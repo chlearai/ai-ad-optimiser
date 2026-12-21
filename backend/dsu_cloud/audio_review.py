@@ -68,7 +68,7 @@ def decide(q,lead,contact,media,remarks):
                     w.writeframes(chunk)
                 label='AUDIO_'+str(len(clips)+1)
                 clips.append(label)
-                parts.extend([f"Label={label}. {ev['kind']} {ev['at']} offset {offset/32000:.1f}s",
+                parts.extend([f"Label={label}. {ev['kind']} {ev['at']} offset {offset/32000:.1f}s to {(offset+len(chunk))/32000:.2f}s",
                               types.Part.from_bytes(data=buf.getvalue(),mime_type='audio/wav')])
     if sum(len(p.inline_data.data) for p in parts if not isinstance(p,str))>13500000:
         raise ValueError('Hold long recording for review')
@@ -78,7 +78,7 @@ def decide(q,lead,contact,media,remarks):
         calls=[e for e in timeline if e['kind'] in ('Outbound','Inbound')]
         times=[datetime.fromisoformat(e['at']).strftime('%d %b %H:%M') for e in calls if e['at']]
         dates=', '.join(times[-6:])+' IST' if times else 'No call logged at review'
-        conclusion=f'{len(calls)} call logs. No usable speech to corroborate the disposition. Other contact remains possible.'
+        conclusion=f'LSQ logged {len(calls)} call{"s" if len(calls)!=1 else ""}. No usable speech to corroborate the disposition. Other contact remains possible.'
         result=['Clarification' if q['flagged'] else 'Junk only',dates,conclusion,'No playable speech. '+coverage]
         if q['junk']:result+=['Unverified','No usable recording establishes this specific reason.']
         return result
@@ -96,9 +96,14 @@ evidence (concise English), reason_status, reason_evidence, clips (list each cli
 direct_contradiction (boolean). Use empty strings for non-Junk reason fields."""
     info=dict(candidates=q.get('candidates'),flagged=q['flagged'],junk=q['junk'],stage=lead['stage'],call_status=lead['callStatus'],
         program=lead['program'],events=timeline,remarks=[(at,kind,redact(note,contact)) for at,kind,note in remarks[lead['ref']]])
-    prompt+=' The clips field must contain only the AUDIO_N identifiers in order, one per audio part, without timestamps or descriptions. Return [] if no audio parts. Include all fragments even when empty of speech.'
+    prompt+=' Return clips as an object. Under each AUDIO_N key give the speech evidence in that fragment, or identify silence or automation. No names. Use conversation only if both people participate. Set direct_contradiction to true only for a specific audible contradiction.'
     prompt+="""
 Review the specific candidate flags supplied in the data. Decide the most serious supported finding.
+Never label greetings, one-sided voices, background speech or prompts as a two-way conversation.
+If all speech consists of greetings and a substantive outcome was logged, use Clarification.
+Interest or readiness to apply recorded before the first call is a gap unless separate activity
+supports it. It is not a confirmed contradiction. An unsupported Junk reason is Unverified.
+Only use offsets falling inside the given clip. Distinguish the reason from the student's relevance.
 Compare EACH Ringing No Answer or Busy feedback with the nearest preceding call, including earlier
 days even when more recent attempts failed. If the paired call contains an actual exchange and no
 intervening call explains that no-answer feedback, report Confirmed with direct_contradiction true.
@@ -109,7 +114,9 @@ If the evidence is insufficient for a substantive outcome, use Clarification wit
 Give the most relevant call date, time and audio offsets. Keep evidence under 300 characters."""
     fields=dict(decision={'type':'STRING','enum':['Confirmed','Clarification','Exclude'] if q['flagged'] else ['Junk only']},
         time={'type':'STRING'},evidence={'type':'STRING'},reason_status={'type':'STRING'},
-        reason_evidence={'type':'STRING'},clips={'type':'ARRAY','items':{'type':'STRING'}},
+        reason_evidence={'type':'STRING'},clips={'type':'OBJECT','properties':{
+            label:{'type':'STRING','description':'Brief description of audible content for this clip only, or silence / automated / unclear.'}
+            for label in clips},'required':clips},
         direct_contradiction={'type':'BOOLEAN'})
     schema={'type':'OBJECT','properties':fields,'required':list(fields)}
     outputs=[]
@@ -125,7 +132,8 @@ Give the most relevant call date, time and audio offsets. Keep evidence under 30
                     if attempt==2 or getattr(exc,'code',0) not in (429,500,502,503,504):raise
                     time.sleep(3**(attempt+1))
             v=json.loads(response.text)
-            if v['clips']!=clips:raise ValueError('Incomplete audio review')
+            if set(v['clips'])!=set(clips) or any(not v['clips'][k].strip() for k in clips):
+                raise ValueError('Incomplete audio review')
             if v['decision']=='Confirmed' and (not clips or v['direct_contradiction'] is not True):
                 raise ValueError('Missing direct evidence')
             if not clips and q['junk'] and v['reason_status']!='Unverified':
@@ -136,6 +144,11 @@ Give the most relevant call date, time and audio offsets. Keep evidence under 30
     first,second=outputs
     if first['decision']!=second['decision'] or (q['junk'] and first['reason_status']!=second['reason_status']):
         raise ValueError('Review disagreement')
+    if first['decision']=='Confirmed':
+        matches=[{e['at'] for e in timeline if e.get('audio') and 'reviewed' in e['audio']
+                  and e['at'][11:16] in v['time']} for v in outputs]
+        if not matches[0].intersection(matches[1]):
+            raise ValueError('Contradiction not matched to the same call')
     coverage='AI review. '+', '.join(f'{n} {k}' for k,n in counts.items())+'.'
     if not clips:coverage+=' No playable speech evidence.'
     result=[first['decision'],first['time'],first['evidence'],coverage]
