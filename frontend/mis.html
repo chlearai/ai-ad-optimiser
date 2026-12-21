@@ -3536,6 +3536,106 @@
         }
     }
 
+    async function renderManualWebcityFollowUp(accountId, work, funnel) {
+        const path = `/mantri-webcity/${accountId}/manual-follow-up`;
+        try {
+            const data = await api('GET', path);
+            if (!work.isConnected || selectedAccountId !== accountId) return;
+            if (!data.snapshot) await renderWebcityFollowUp(accountId, work, funnel);
+            if (!work.isConnected || selectedAccountId !== accountId) return;
+            const label = {
+                all: 'New CRM leads', escalate: 'Escalate to sales lead', reconcile: 'Reconcile pending task',
+                missing: 'No matched initial task', not_due: 'Initial task not due', reviewed: 'Initial task reviewed',
+            };
+            const format = new Intl.DateTimeFormat('en-IN', {
+                dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata',
+            });
+            const intake = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Kolkata', year:'numeric', month:'2-digit', day:'2-digit'});
+            if (data.snapshot) {
+                const {rows, checked_at} = data.snapshot;
+                const days = [...new Set(rows.map(row => intake.format(new Date(row.created))))].sort();
+                work.innerHTML = `<p><strong>Manual Sakhaa snapshot</strong> · Checked ${escapeHtml(format.format(new Date(checked_at)))} IST.
+                    Initial call task target is 4 hours. Escalation uses the saved task due time.</p>
+                    <label>Lead intake (IST) <select>${['', ...days].map(day =>
+                        `<option value="${escapeHtml(day)}">${escapeHtml(day || days.join(' to '))}</option>`).join('')}</select></label>
+                    <dl class="nurture-status" style="margin-top:12px"></dl>
+                    <p data-lead-preview aria-live="polite">Focus or hover over a queue to preview its leads.</p>
+                    <div data-lead-detail></div>`;
+                const dates = work.querySelector('select');
+                const cards = work.querySelector('dl');
+                const preview = work.querySelector('[data-lead-preview]');
+                const detail = work.querySelector('[data-lead-detail]');
+                const filtered = () => rows.filter(row => !dates.value || intake.format(new Date(row.created)) === dates.value);
+                const group = key => filtered().filter(row => key === 'all' || row.category === key);
+                const show = key => {
+                    const leads = group(key);
+                    detail.innerHTML = `<h3 tabindex="-1">${label[key]} (${leads.length})</h3>
+                        <button type="button" class="btn btn-secondary">Download these rows · Excel</button>
+                        <div tabindex="0" role="region" aria-label="${label[key]}" style="overflow:auto"><table>
+                        <thead><tr>${['Lead','Owner','Source','Created (IST)','Saved due (IST)','Queue','CRM evidence and action'].map(name =>
+                            `<th scope="col">${name}</th>`).join('')}</tr></thead>
+                        <tbody>${leads.map(row => `<tr><th scope="row">${escapeHtml(row.lead)}</th>${
+                            [row.owner,row.source,format.format(new Date(row.created)),row.due ? format.format(new Date(row.due)) : 'Unavailable',label[row.category],row.evidence]
+                                .map(value => `<td>${escapeHtml(value)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+                    detail.querySelector('h3').focus();
+                    detail.querySelector('button').onclick = event => {
+                        if (selectedAccountId !== accountId || !work.isConnected) return;
+                        const query = new URLSearchParams({group:key, checked_at});
+                        if (dates.value) query.set('day', dates.value);
+                        downloadWebcityWorkbook(event.currentTarget, `${path}/export?${query}`,
+                            `Mantri_Webcity_Follow_Up_${key}.xlsx`);
+                    };
+                };
+                const render = () => {
+                    const total = filtered().length;
+                    detail.replaceChildren();
+                    preview.textContent = 'Focus or hover over a queue to preview its leads.';
+                    cards.innerHTML = Object.entries(label).map(([key, name]) => {
+                        const size = group(key).length;
+                        return `<div><dt>${name}</dt><dd><button class="btn btn-secondary" type="button" data-group="${key}"
+                            aria-label="${name}: ${size} of ${total} leads">${size} / ${total} · ${total ? Math.round(100 * size / total) : 0}%</button></dd></div>`;
+                    }).join('');
+                    cards.querySelectorAll('button').forEach(button => {
+                        const key = button.dataset.group;
+                        const peek = () => {
+                            const leads = group(key);
+                            preview.textContent = `${label[key]} · ${leads.slice(0, 4).map(row => row.lead).join(', ') || 'No matching leads'}${leads.length > 4 ? ` + ${leads.length - 4} more` : ''}`;
+                        };
+                        button.onpointerenter = peek;
+                        button.onfocus = peek;
+                        button.onclick = () => show(key);
+                    });
+                    funnel.textContent = `${total} new CRM leads in this intake. Staff-attempt and later funnel counts are unavailable for this snapshot without complete stage and activity evidence.`;
+                };
+                dates.onchange = render;
+                render();
+            }
+            if (!data.can_import) return;
+            const form = document.createElement('form');
+            form.innerHTML = '<label>Manual follow-up snapshot <input type="file" accept=".json,application/json" required></label> <button type="submit" class="btn btn-secondary">Load follow-up snapshot</button><p role="status"></p>';
+            work.append(form);
+            form.onsubmit = async event => {
+                event.preventDefault();
+                const button = form.querySelector('button');
+                button.disabled = true;
+                try {
+                    const file = form.querySelector('input').files[0];
+                    if (!file || file.size > 1_000_000) throw new Error('Select a JSON snapshot under 1 MB.');
+                    const body = JSON.parse(await file.text());
+                    if (!work.isConnected || selectedAccountId !== accountId) return;
+                    await api('PUT', path, body);
+                    await renderManualWebcityFollowUp(accountId, work, funnel);
+                } catch (error) {
+                    form.querySelector('[role="status"]').textContent = error.message;
+                } finally {
+                    button.disabled = false;
+                }
+            };
+        } catch {
+            if (work.isConnected && selectedAccountId === accountId) work.textContent = 'The manual follow-up report could not load.';
+        }
+    }
+
     async function renderWebcityFollowUp(accountId, work, funnel) {
         try {
             const report = await api('GET', `/mantri-webcity/${accountId}/follow-up`);
@@ -3662,7 +3762,7 @@
             });
             await Promise.all([
                 renderWebcityNurtureExceptions(accountId, host.querySelector('#webcityNurtureExceptions')),
-                renderWebcityFollowUp(accountId, host.querySelector('#webcityFollowUp'), host.querySelector('#webcityFollowUpFunnel')),
+                renderManualWebcityFollowUp(accountId, host.querySelector('#webcityFollowUp'), host.querySelector('#webcityFollowUpFunnel')),
             ]);
         } catch {
             if (!host.isConnected || selectedAccountId !== accountId) return;

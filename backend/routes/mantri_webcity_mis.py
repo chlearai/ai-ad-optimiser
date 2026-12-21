@@ -256,6 +256,110 @@ def advertising_performance(account_id: int, daily_start: date | None = None,
             'google_status': 'Not included; Meta-only report'}
 
 
+class FollowUpLead(BaseModel):
+    lead: str = Field(min_length=1, max_length=160)
+    owner: str = Field(min_length=1, max_length=160)
+    source: str = Field(min_length=1, max_length=100)
+    created: AwareDatetime
+    due: AwareDatetime | None = None
+    category: Literal['escalate', 'reconcile', 'missing', 'not_due', 'reviewed']
+    evidence: str = Field(min_length=1, max_length=400)
+
+
+class FollowUpSnapshot(BaseModel):
+    checked_at: AwareDatetime
+    rows: list[FollowUpLead] = Field(min_length=1, max_length=1500)
+
+
+def follow_up_setting(account_id, db):
+    return db.query(AppSetting).filter_by(key=f'mantri-webcity:{account_id}:manual-follow-up')
+
+
+@router.get('/{account_id}/manual-follow-up')
+def get_manual_follow_up(account_id: int, response: Response, db: Session = Depends(get_db),
+                         user=Depends(get_current_user_required)):
+    access(account_id, db, user)
+    response.headers['Cache-Control'] = 'private, no-store'
+    item = follow_up_setting(account_id, db).first()
+    return {'snapshot': FollowUpSnapshot.model_validate_json(item.value) if item else None,
+            'can_import': user.role in ('admin', 'superadmin')}
+
+
+@router.put('/{account_id}/manual-follow-up')
+def save_manual_follow_up(account_id: int, body: FollowUpSnapshot, db: Session = Depends(get_db),
+                          user=Depends(get_current_user_required)):
+    access(account_id, db, user, edit=True)
+    if body.checked_at > datetime.now(timezone.utc) or any(
+        row.created > body.checked_at or
+        (row.category in ('escalate', 'reconcile') and (not row.due or row.due >= body.checked_at)) or
+        (row.category == 'missing' and row.due is not None) or
+        (row.category == 'not_due' and (not row.due or row.due < body.checked_at))
+        for row in body.rows
+    ):
+        raise HTTPException(422, 'Snapshot dates and classifications do not agree.')
+    item = follow_up_setting(account_id, db).with_for_update().first()
+    if item and FollowUpSnapshot.model_validate_json(item.value).checked_at > body.checked_at:
+        raise HTTPException(409, 'A newer snapshot is already saved.')
+    if item is None:
+        item = AppSetting(key=f'mantri-webcity:{account_id}:manual-follow-up')
+        db.add(item)
+    item.value = body.model_dump_json()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, 'Another snapshot was saved at the same time.') from None
+    return {'saved': True}
+
+
+@router.get('/{account_id}/manual-follow-up/export')
+def export_manual_follow_up(account_id: int, checked_at: AwareDatetime,
+                            group: Literal['all', 'escalate', 'reconcile', 'missing', 'not_due', 'reviewed'] = 'all',
+                            day: date | None = None, db: Session = Depends(get_db),
+                            user=Depends(get_current_user_required)):
+    from io import BytesIO
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    access(account_id, db, user)
+    item = follow_up_setting(account_id, db).first()
+    if not item:
+        raise HTTPException(404, 'No manual follow-up snapshot.')
+    snapshot = FollowUpSnapshot.model_validate_json(item.value)
+    if snapshot.checked_at != checked_at:
+        raise HTTPException(409, 'The snapshot changed. Reload before exporting.')
+    book = Workbook()
+    sheet = book.active
+    sheet.title = 'Follow-up leads'
+    sheet.append(['Mantri Webcity · 4-hour initial call task'])
+    sheet.append(['Snapshot (IST)', snapshot.checked_at.astimezone(IST).strftime('%d %b %Y %H:%M'),
+                  'Intake date', day.isoformat() if day else 'All snapshot dates', 'View', group])
+    sheet.append(['Lead', 'Owner', 'Source', 'Created (IST)', 'Saved due (IST)', 'Queue', 'CRM evidence and action'])
+    labels = {'escalate': 'Escalate to sales lead', 'reconcile': 'Reconcile pending task',
+              'missing': 'No matched initial task', 'not_due': 'Initial task not due', 'reviewed': 'Initial task reviewed'}
+    for row in snapshot.rows:
+        if (group != 'all' and row.category != group) or (day and row.created.astimezone(IST).date() != day):
+            continue
+        sheet.append([row.lead, row.owner, row.source, row.created.astimezone(IST).strftime('%d %b %Y %H:%M'),
+                      row.due.astimezone(IST).strftime('%d %b %Y %H:%M') if row.due else None,
+                      labels[row.category], row.evidence])
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value, str):
+                cell.data_type = 's'
+    for cell in sheet[3]:
+        cell.font = Font(color='FFFFFF', bold=True)
+        cell.fill = PatternFill('solid', fgColor='163C36')
+    for column, width in zip('ABCDEFG', (26, 24, 20, 23, 23, 27, 95)):
+        sheet.column_dimensions[column].width = width
+    sheet.freeze_panes = 'B4'
+    sheet.auto_filter.ref = f'A3:G{sheet.max_row}'
+    output = BytesIO()
+    book.save(output)
+    return Response(output.getvalue(), media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    headers={'Cache-Control': 'private, no-store',
+                             'Content-Disposition': 'attachment; filename="Mantri_Webcity_Follow_Up.xlsx"'})
+
+
 @router.get('/{account_id}/follow-up')
 def follow_up(account_id: int, response: Response, db: Session = Depends(get_db),
               user=Depends(get_current_user_required)):
