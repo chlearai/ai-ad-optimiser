@@ -39,12 +39,15 @@ def admin(user=Depends(get_current_user_required)):
 @router.get("")
 def deliveries(response: Response, user=Depends(admin), db=Depends(get_db)):
     response.headers["Cache-Control"] = "private, no-store"
+    from backend.services.wa_recurring import Series
+    cloud_keys={key for key, in db.query(Series.key_hash).filter_by(account_id=1,enabled=True)}
     rows = db.query(Delivery, Account.name).join(Account, Account.id == Delivery.account_id)
     now = time.time()
     return [dict(id=d.id, account=name, accountId=d.account_id, group=d.destination,
                  files=d.attachments, fixed=d.fixed, due=d.due, sent=d.sent,
                  updated=d.updated, state=("Check sender" if d.due and now>d.due+360
-                    and d.state in ("scheduled","sending") else d.state))
+                    and d.state in ("scheduled","sending") else d.state),
+                 cloud=d.account_id==1 and d.key_hash in cloud_keys)
             for d,name in rows.order_by(Delivery.updated.desc())]
 
 
@@ -90,6 +93,20 @@ def sender(ident: str, event: Status, response: Response, x_delivery_key: str = 
     if not job or not secrets.compare_digest(job.key_hash,hashlib.sha256(x_delivery_key.encode()).hexdigest()):
         raise HTTPException(403, "Invalid sender")
     now=int(time.time())
+    if event.state=='bundle':
+        from backend.services.wa_recurring import Series, delivery_id, names
+        from backend.dsu_cloud.service import read
+        today=datetime.now(IST).date()
+        series=db.query(Series).filter_by(account_id=job.account_id,enabled=True,
+            key_hash=job.key_hash,destination=job.destination).one_or_none()
+        if (not series or series.account_id!=1 or today.weekday()==6 or today<series.starts
+                or ident!=delivery_id(series.id,today) or job.attachments!=names(today)
+                or job.state!='scheduled' or not job.due-360<=now<job.due+300):
+            raise HTTPException(409,'Delivery unavailable')
+        data=read(db,today.isoformat())
+        if not data:
+            raise HTTPException(409,'Report pending')
+        return dict(state='scheduled',due=job.due,**data)
     if event.state=="waiting":
         if job.state=="ready":
             job.updated=now

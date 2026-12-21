@@ -27,6 +27,10 @@ def start_scheduler():
         return
     _scheduler = BackgroundScheduler()
     from backend.services.wa_recurring import tick as wa_tick
+    from backend.dsu_cloud.service import tick as dsu_daily
+    _scheduler.add_job(dsu_daily, 'cron', minute='0,10,20,30,40,50', timezone='Asia/Kolkata',
+                       id='dsu_cloud_reports', next_run_time=datetime.now(timezone.utc)+timedelta(seconds=30),
+                       max_instances=1, coalesce=True, misfire_grace_time=300)
     _scheduler.add_job(wa_tick, 'interval', minutes=1, id='wa_recurring',
                        next_run_time=datetime.now(timezone.utc), max_instances=1, coalesce=True)
     from backend.services.webcity_verify import verify, test_private
