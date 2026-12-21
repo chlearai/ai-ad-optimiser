@@ -11,14 +11,18 @@ import sys
 import tempfile
 from cryptography.fernet import Fernet
 from sqlalchemy import Column,String,Text
-from backend.db.database import Base,SessionLocal
+from sqlalchemy.orm import declarative_base
+from backend.db.database import SessionLocal
+
+# Provisioned separately with RLS. Keep it out of the application's reflected metadata.
+PrivateBase=declarative_base()
 
 ROOT=Path(__file__).resolve().parent
 IST=timezone(timedelta(hours=5,minutes=30))
 log=logging.getLogger('dsu.cloud')
 
 
-class Vault(Base):
+class Vault(PrivateBase):
     __tablename__='insightdesk_dsu_private'
     name=Column(String,primary_key=True)
     encrypted=Column(Text,nullable=False)
