@@ -64,7 +64,9 @@ def generate(day,book):
         env={'PATH':os.environ['PATH'],'DATABASE_URL':os.environ['DATABASE_URL'],
              'DSU_WORK':tmp,'TMPDIR':tmp,'PYTHONUTF8':'1'}
         if os.getenv('DSU_AUDIT_MODEL') and os.getenv('DSU_AUDIO_APPROVED')=='true':
-            env.update(DSU_AUDIT_MODEL=os.environ['DSU_AUDIT_MODEL'],GEMINI_API_KEY=os.environ['GEMINI_API_KEY'])
+            api_key=os.getenv('GEMINI_API_KEY') or os.getenv('gemini_api_key')
+            if not api_key:raise RuntimeError('Missing configured audit credential')
+            env.update(DSU_AUDIT_MODEL=os.environ['DSU_AUDIT_MODEL'],GEMINI_API_KEY=api_key)
         if os.name=='nt':
             env.update({k:os.environ[k] for k in ('SystemRoot','USERPROFILE','TEMP','TMP')})
         (root/'dsu-audio-decisions.json').write_text(json.dumps(book))
@@ -98,10 +100,11 @@ def tick():
         lock=db.query(Vault).filter_by(name='attempt').with_for_update(skip_locked=True).first()
         if not lock:return
         last=read(db,'attempt')
-        if last.get('day')==name and now.timestamp()-last['at']<1500:
+        if not verify and last.get('day')==name and now.timestamp()-last['at']<1500:
             return
-        if verify and last.get('verify')==name:return
-        save(db,'attempt',dict(day=name,at=now.timestamp(),verify=name if verify else ''))
+        check_id=name+'/'+os.getenv('RAILWAY_DEPLOYMENT_ID','local')
+        if verify and last.get('verify')==check_id:return
+        save(db,'attempt',dict(day=name,at=now.timestamp(),verify=check_id if verify else ''))
     try:
         payload=generate(day,book)
         with SessionLocal.begin() as db:
