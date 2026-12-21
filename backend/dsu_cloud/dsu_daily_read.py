@@ -3,8 +3,12 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 logging.disable(logging.CRITICAL)
 def safe_error(t,v,tb):
-    while tb.tb_next: tb=tb.tb_next
-    print(t.__name__,tb.tb_frame.f_code.co_name,tb.tb_lineno)
+    location='unknown'
+    while tb:
+        if 'dsu_cloud' in tb.tb_frame.f_code.co_filename:
+            location=tb.tb_frame.f_code.co_name+'-'+str(tb.tb_lineno)
+        tb=tb.tb_next
+    print('DSU_STOP',t.__name__,location)
 sys.excepthook=safe_error
 import psycopg2
 from types import SimpleNamespace

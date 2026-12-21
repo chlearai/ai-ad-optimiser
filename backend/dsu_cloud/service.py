@@ -71,6 +71,9 @@ def generate(day,book):
         result=subprocess.run([sys.executable,'-B',str(ROOT/'dsu_daily_read.py')],
             env=env,capture_output=True,timeout=3000)
         if result.returncode:
+            import re
+            match=re.search(rb'DSU_STOP (\w+) ([\w-]+)',result.stdout)
+            if match:log.warning('DSU_CLOUD_STAGE %s',match.group(0).decode())
             queue=root/'DSU-Escalations'/day.isoformat()/'review-queue.json'
             if queue.exists() and json.loads(queue.read_text()):
                 raise RuntimeError('Evidence pending')
@@ -84,8 +87,9 @@ def tick():
     if not os.getenv('DSU_REPORT_KEY'):return
     now=datetime.now(IST)
     day=now.date()
-    if now.hour<3 or now.hour>=9:return
     name=day.isoformat()
+    verify=os.getenv('DSU_VERIFY_DAY')==name and now.hour>=9
+    if not verify and not 3<=now.hour<9:return
     with SessionLocal.begin() as db:
         if db.get(Vault,name):return
         # The library is seeded once from the prior verified reviews.
@@ -94,14 +98,16 @@ def tick():
         lock=db.query(Vault).filter_by(name='attempt').with_for_update(skip_locked=True).first()
         if not lock:return
         last=read(db,'attempt')
-        if last.get('day')==name and (now.timestamp()-last['at']<1500 or now.hour>=9):
+        if last.get('day')==name and now.timestamp()-last['at']<1500:
             return
-        save(db,'attempt',dict(day=name,at=now.timestamp()))
+        if verify and last.get('verify')==name:return
+        save(db,'attempt',dict(day=name,at=now.timestamp(),verify=name if verify else ''))
     try:
         payload=generate(day,book)
         with SessionLocal.begin() as db:
             save(db,'reviews',{**book,**(read(db,'reviews') or {})})
-            save(db,name,payload)
+            if not verify:
+                save(db,name,payload)
             db.query(Vault).filter(Vault.name<(day-timedelta(days=2)).isoformat()).delete()
         log.info('DSU_CLOUD_VERIFIED %s files=4',name)
     except Exception as exc:
