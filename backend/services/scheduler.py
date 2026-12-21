@@ -26,6 +26,9 @@ def start_scheduler():
     if _scheduler and _scheduler.running:
         return
     _scheduler = BackgroundScheduler()
+    from backend.services.wa_recurring import tick as wa_tick
+    _scheduler.add_job(wa_tick, 'interval', minutes=1, id='wa_recurring',
+                       next_run_time=datetime.now(timezone.utc), max_instances=1, coalesce=True)
     from backend.services.webcity_verify import verify, test_private
     if datetime.now(timezone.utc).date() == date(2026, 12, 20):
         _scheduler.add_job(test_private, 'date', run_date=datetime.now(timezone.utc)+timedelta(seconds=35),

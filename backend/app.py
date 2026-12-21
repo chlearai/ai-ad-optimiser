@@ -105,6 +105,7 @@ app.include_router(exotel.router)
 app.include_router(reports.router)
 app.include_router(audits.router)
 from backend.routes import whatsapp_scheduler
+from backend.services import wa_recurring
 app.include_router(whatsapp_scheduler.router)
 app.include_router(notifications.router)
 app.include_router(oauth.router)
