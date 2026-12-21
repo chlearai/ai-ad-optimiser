@@ -10,6 +10,43 @@ DAY = date(2026,12,19)
 COST = Decimal('8491.54')
 
 class TestSpend(TestCase):
+    def test_daily_rollover(self):
+        from backend.services.webcity_rows import day_row
+        from backend.services.webcity_spend import prepare
+        today = date(2026,12,20)
+        self.inputs['B49'] = today
+        self.inputs['E29'] = 'Google spend (₹)'
+        self.inputs['E48'].number_format = '#,##0.00'
+        for cell,value in {'C6':'Google Ads','D7':'Spend','C11':1,'D11':'=Inputs!E48',
+                'E11':'=IF(C11,D11/C11,"")','F11':17,'H11':'=G11/F11','I11':'=C11+F11',
+                'J11':'=D11+G11','K11':'=J11/I11','L11':'=COUNT(D11,G11)','M11':18,
+                'N11':'=M11-F11','B12':date(2026,12,18),'G12':'=Inputs!C47',
+                'A13':'untouched','C8':'=SUM(C11:C1000)'}.items():
+            self.ppc[cell] = value
+        self.upload_fixture()
+        raw = day_row(self.file.content,today)
+        self.assertEqual(day_row(raw,today),raw)
+        raw = prepare(prepare(raw,DAY,COST),DAY,Decimal('3181.60'),True)
+        book = load_workbook(io.BytesIO(raw))
+        p = book['PPC MIS']
+        self.assertEqual(p['B11'].value.date(),today)
+        self.assertEqual(p['B12'].value.date(),DAY)
+        self.assertEqual(p['G13'].value,'=Inputs!C47')
+        self.assertEqual(p['I12'].value,'=C12+F12')
+        self.assertEqual(p['M12'].value,18)
+        self.assertEqual(p['A13'].value,'untouched')
+        self.assertEqual(p['C8'].value,'=SUM(C11:C1000)')
+        for col in 'CFM':
+            self.assertIsNone(p[col+'11'].value)
+        self.assertIn('Inputs!E49',p['D11'].value)
+        self.assertIn('Inputs!C49',p['G11'].value)
+        self.assertEqual(book['Inputs']['C48'].value,8491.54)
+        self.assertEqual(book['Inputs']['E48'].value,3181.60)
+        self.ppc['D13'] = 33
+        self.upload_fixture()
+        with self.assertRaises(ValueError):
+            day_row(self.file.content,today)
+
     def setUp(self):
         self.book = Workbook()
         self.inputs = self.book.active
