@@ -45,12 +45,19 @@ PREVIOUS_SEED_NAMES = {
     "bhago-i-ride-calls": "Bhago I-Ride-Calls",
     "saburi-ply-mis": "Saburi Ply MIS (WhatsApp)",
 }
+WEBCITY_VISITS = "mantri-webcity-site-visits"
 REPORT_PROMPTS = {
+    WEBCITY_VISITS: """Publish one plain-text MANTRI WEBCITY | DAILY REPORT with no emojis to the WhatsApp group Mantri Sales & CHLEAR (Internal) only. Verify the group and check its recent messages for the same date and slot before sending. Skip duplicates. Use India time and include the date and slot.
+At 8 AM IST (Format 1), report yesterday’s full day and today's scheduled visits. Reconcile late entries against the evening report and mention verified changes. At 7 PM IST (Format 2), report today through 7 PM and tomorrow’s scheduled visits.
+Show site visits done, walk-ins, revisits and site visits scheduled with exact dates. Include visitor names and scheduled customer names with verified appointment times. Omit contact details, IDs and private sales notes.
+Refresh Mantri Webcity records in Sakhaa CRM (https://crm.sakhaa.ai/app/activities and https://crm.sakhaa.ai/app/deals). Match the group's visitor list and sales confirmations to check-ins and completion evidence. Count unique customers by actual visit date, deduplicate by person, show walk-ins and revisits as overlapping breakdowns. Exclude historical imports for other dates, tests, cancellations, superseded appointments and no-shows. Inspect individual Site Visits slots including return visits. Never infer dates from reminder deadlines, entry dates or stages alone. Flag unresolved entries separately without counting them. Never convert missing data into zero. If the CRM or destination cannot be verified, withhold the message and alert the operator in Codex. Otherwise send via WhatsApp, verify the sent message, and report the outcome in Codex. Never resend on an uncertain result.""",
     mantri_new_lead.SLUG: mantri_new_lead.PROMPT,
     dsi_report_robo.SLUG: dsi_report_robo.PROMPT,
     dsu_report_robo.SLUG: dsu_report_robo.PROMPT,
 }
 SEEDS = (
+    (WEBCITY_VISITS, "Mantri Webcity | Daily site visits", "whatsapp_report", "external_worker", "Mantri Developers", None,
+     "Codex on the reporting device sends the 08:00 and 19:00 IST WhatsApp reports. Keep the device schedule and prompt in sync."),
     (mantri_new_lead.SLUG, "Mantri New lead agent", "lead_routing", "windows_task", "Mantri Developers", None,
      mantri_new_lead.RULE),
     (dsu_report_robo.SLUG, "DSU Reports", "reporting", "on_demand", "DSU", None,
@@ -166,7 +173,10 @@ def seed_agents(db, scheduler):
         if not agent:
             source_url = None
             rules = [description]
-            if is_eduinfra:
+            if slug == WEBCITY_VISITS:
+                source_url = "https://crm.sakhaa.ai/app/activities"
+                schedule = {"kind": "times", "tz": "Asia/Kolkata", "times": ["08:00", "19:00"], "days": "daily"}
+            elif is_eduinfra:
                 source_url = "https://samvaad.sakhaa.ai/dashboard"
                 if slug == "eduinfra-inbound":
                     rules.append("Handles incoming calls; script not yet recorded")
