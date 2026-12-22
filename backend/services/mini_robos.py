@@ -47,18 +47,18 @@ PREVIOUS_SEED_NAMES = {
 }
 WEBCITY_VISITS = "mantri-webcity-site-visits"
 REPORT_PROMPTS = {
-    WEBCITY_VISITS: """Publish one plain-text MANTRI WEBCITY | DAILY REPORT with no emojis to the WhatsApp group Mantri Sales & CHLEAR (Internal) only. Run daily at 8 AM and 7 PM IST (Asia/Kolkata). Codex on the reporting device is the only sender. Use the exact first line MANTRI WEBCITY | DAILY REPORT | DD MMM YYYY | 8 AM IST or MANTRI WEBCITY | DAILY REPORT | DD MMM YYYY | 7 PM IST, substituting the scheduled publication date.
-Send at most once per group, IST publication date and scheduled slot. Before sending, verify the group and read its messages for that date. Check again immediately before sending. Skip if an equivalent report for the slot already exists, even with a different heading. If history is unavailable or prior delivery is uncertain, hold and notify the operator in Codex. Never post a test or retry an ambiguous send.
-At 8 AM IST (Format 1), report yesterday’s full day and today's scheduled visits. Reconcile late entries against the evening report and mention verified changes. At 7 PM IST (Format 2), report today through 7 PM and tomorrow’s scheduled visits.
-Show site visits done, walk-ins, revisits and site visits scheduled with exact dates. Include visitor names and scheduled customer names with verified appointment times. Omit contact details, IDs and private sales notes.
-Refresh Mantri Webcity records in Sakhaa CRM (https://crm.sakhaa.ai/app/activities and https://crm.sakhaa.ai/app/deals). Match the group's visitor list and sales confirmations to check-ins and completion evidence. Count unique customers by actual visit date, deduplicate by person, show walk-ins and revisits as overlapping breakdowns. Exclude historical imports for other dates, tests, cancellations, superseded appointments and no-shows. Inspect individual Site Visits slots including return visits. Never infer dates from reminder deadlines, entry dates or stages alone. Flag unresolved entries separately without counting them. Never convert missing data into zero. If the CRM or destination cannot be verified, withhold the message and alert the operator in Codex. Otherwise send via WhatsApp, verify the sent message, and report the outcome in Codex. Never resend on an uncertain result.""",
+    WEBCITY_VISITS: """Railway's whatsapp-reports service is the only sender for Mantri Webcity | WhatsApp Site Visits. It runs daily in Asia/Kolkata without a laptop. Publish one plain-text MANTRI WEBCITY | DAILY REPORT with no emojis to Mantri Sales & CHLEAR (Internal) only. Include the publication date and slot.
+8 AM IST (Format 1) - Reconcile yesterday's full day and show today's scheduled visits. Mention any change in total since the evening report.
+7 PM IST (Format 2) - Show today's visits through 7 PM and tomorrow's scheduled visits.
+Use the authenticated Sakhaa Webcity feed. Deduplicate visitors by person and actual arrival date. Show site visits done, walk-ins, revisits, customer names and scheduled names with IST times. Count a returning visitor as a revisit. Exclude imports for other dates, tests, cancelled or superseded appointments and no-shows. Use confirmed appointment times, never reminder deadlines. Omit contact details and sales notes.
+Send at most once per group, IST publication date and scheduled slot. Check the connected account, destination, history and persistent claim before sending. Withhold the report on verification failure. Never retry an ambiguous send. Record results in Auto Agents. Keep the local schedule disabled.""",
     mantri_new_lead.SLUG: mantri_new_lead.PROMPT,
     dsi_report_robo.SLUG: dsi_report_robo.PROMPT,
     dsu_report_robo.SLUG: dsu_report_robo.PROMPT,
 }
 SEEDS = (
-    (WEBCITY_VISITS, "Mantri Webcity | WhatsApp Site Visits | 8 AM & 7 PM IST", "whatsapp_report", "external_worker", "Mantri Developers", None,
-     "Codex on the reporting device sends the 08:00 and 19:00 IST WhatsApp reports. Keep the device schedule and prompt in sync."),
+    (WEBCITY_VISITS, "Mantri Webcity | WhatsApp Site Visits | 8 AM & 7 PM IST", "whatsapp_report", "whatsapp_cloud", "Mantri Developers", None,
+     "Railway whatsapp-reports is the sole sender. Daily at 08:00 and 19:00 IST. No desktop trigger."),
     (mantri_new_lead.SLUG, "Mantri New lead agent", "lead_routing", "windows_task", "Mantri Developers", None,
      mantri_new_lead.RULE),
     (dsu_report_robo.SLUG, "DSU Reports", "reporting", "on_demand", "DSU", None,
@@ -203,6 +203,22 @@ def seed_agents(db, scheduler):
                 agent.account_id = account
             if ref:
                 agent.schedule = schedule
+        if slug == WEBCITY_VISITS:
+            digest = os.getenv("WEBCITY_REPORTER_HASH", "").strip()
+            if re.fullmatch(r"[a-f0-9]{64}", digest):
+                if not db.query(RoboAgentKey).filter_by(key_hash=digest).first():
+                    db.add(RoboAgentKey(agent_id=agent.id, key_hash=digest))
+                if agent.runs_on == "external_worker":
+                    latest = db.query(RoboAgentVersion).filter_by(agent_id=agent.id).order_by(
+                        RoboAgentVersion.version.desc()).first()
+                    if latest and latest.version == 1 and latest.author == "system" and "Codex on the reporting device" in latest.prompt:
+                        db.add(RoboAgentVersion(agent_id=agent.id, version=2, prompt=REPORT_PROMPTS[slug],
+                            rules=[description], status="published", author="system", published_at=utcnow()))
+                if agent.runs_on == "external_worker" or not agent.owner:
+                    agent.runs_on = "whatsapp_cloud"
+                    agent.live_sync = True
+                    agent.owner = "Railway / whatsapp-reports"
+                    agent.expects_output = True
         if slug == mantri_new_lead.SLUG:
             mantri_new_lead.install(db, agent)
         if agent.paused and ref in jobs:

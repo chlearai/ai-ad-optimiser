@@ -66,6 +66,7 @@ class SchedulerTests(unittest.TestCase):
             self.assertIsNone(agent.schedule)
             self.assertEqual(db.query(RoboAgentVersion).filter_by(agent_id=agent.id).count(), 0)
 
+    @patch.dict(os.environ, {"WEBCITY_REPORTER_HASH": "c"*64})
     def test_webcity_visits_external_schedule_and_prompt(self):
         with self.sessions() as db:
             agents = db.query(RoboAgent).filter_by(slug="mantri-webcity-site-visits")
@@ -78,7 +79,9 @@ class SchedulerTests(unittest.TestCase):
             agent = agents.one()
             self.assertEqual(agent.name, "Mantri Webcity | WhatsApp Site Visits | 8 AM & 7 PM IST")
             self.assertEqual(agent.account_id, mantri.id)
-            self.assertEqual(agent.runs_on, "external_worker")
+            self.assertEqual(agent.runs_on, "whatsapp_cloud")
+            self.assertTrue(agent.live_sync)
+            self.assertEqual(db.query(RoboAgentKey).filter_by(agent_id=agent.id).count(), 1)
             self.assertIsNone(agent.job_ref)
             self.assertEqual(agent.schedule, {"kind": "times", "tz": "Asia/Kolkata", "times": ["08:00", "19:00"], "days": "daily"})
             version = db.query(RoboAgentVersion).filter_by(agent_id=agent.id).one()
@@ -87,6 +90,15 @@ class SchedulerTests(unittest.TestCase):
             self.assertIn("only sender", version.prompt)
             for phrase in ("Mantri Sales & CHLEAR (Internal)", "Format 1", "Format 2", "no emojis", "reminder deadlines"):
                 self.assertIn(phrase, version.prompt)
+
+            agent.runs_on = "external_worker"
+            version.prompt = "Codex on the reporting device is the only sender."
+            db.commit()
+            mini_robos.seed_agents(db, self.scheduler)
+            mini_robos.seed_agents(db, self.scheduler)
+            self.assertEqual(agent.runs_on, "whatsapp_cloud")
+            self.assertIn("Railway", db.query(RoboAgentVersion).filter_by(agent_id=agent.id, version=2).one().prompt)
+            self.assertEqual(db.query(RoboAgentKey).filter_by(agent_id=agent.id).count(), 1)
 
     def test_webcity_whatsapp_mis_is_seeded_under_mantri_developers(self):
         with self.sessions() as db:

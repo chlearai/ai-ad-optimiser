@@ -283,6 +283,7 @@ def reporter_config(slug: str, request: Request, response: Response, db: Session
     response.headers["Cache-Control"] = "no-store"
     return {field: getattr(version, field) for field in VERSION_FIELDS if field != "note"} | {
         "version": version.version, "schedule": agent.schedule,
+        **({"paused": agent.paused} if slug == service.WEBCITY_VISITS else {}),
     }
 
 
