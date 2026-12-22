@@ -89,6 +89,9 @@ class Status(BaseModel):
 def sender(ident: str, event: Status, response: Response, x_delivery_key: str = Header(...),
            db=Depends(get_db)):
     response.headers["Cache-Control"]="no-store"
+    if ident.startswith("chlear-mis-"):
+        from backend.services.chlear_mis import bundle
+        return bundle(db, x_delivery_key, ident, event.state)
     job = db.query(Delivery).filter_by(id=ident).with_for_update().first()
     if not job or not secrets.compare_digest(job.key_hash,hashlib.sha256(x_delivery_key.encode()).hexdigest()):
         raise HTTPException(403, "Invalid sender")
