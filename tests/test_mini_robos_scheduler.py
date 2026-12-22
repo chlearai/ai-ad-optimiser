@@ -76,12 +76,15 @@ class SchedulerTests(unittest.TestCase):
             for _ in range(2):
                 mini_robos.seed_agents(db, self.scheduler)
             agent = agents.one()
+            self.assertEqual(agent.name, "Mantri Webcity | WhatsApp Site Visits | 8 AM & 7 PM IST")
             self.assertEqual(agent.account_id, mantri.id)
             self.assertEqual(agent.runs_on, "external_worker")
             self.assertIsNone(agent.job_ref)
             self.assertEqual(agent.schedule, {"kind": "times", "tz": "Asia/Kolkata", "times": ["08:00", "19:00"], "days": "daily"})
             version = db.query(RoboAgentVersion).filter_by(agent_id=agent.id).one()
             self.assertEqual(version.status, "published")
+            self.assertIn("Send at most once per group, IST publication date and scheduled slot", version.prompt)
+            self.assertIn("only sender", version.prompt)
             for phrase in ("Mantri Sales & CHLEAR (Internal)", "Format 1", "Format 2", "no emojis", "reminder deadlines"):
                 self.assertIn(phrase, version.prompt)
 
