@@ -526,6 +526,8 @@ def campaign_attempt_budget(run, rows, today=None):
                         or result_values(c,'lead')['Duration (seconds)'] not in (0,'') for c in calls):
                     raise ValueError('Third attempt is approved only for twice-unconnected leads')
         return 1
+    if run.get('source')=='payment_reminder' and run.get('calling_type')=='payment':
+        return 3
     if run.get('requested_by')=='daily_backlog':
         from backlog import remaining_lead_attempts
         budgets={remaining_lead_attempts(row) for row in rows}

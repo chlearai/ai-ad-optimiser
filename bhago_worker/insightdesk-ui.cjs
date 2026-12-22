@@ -147,7 +147,7 @@ exports.run=async function(ctx,request) {
       return;
     }
     receipt={state:'submitting',campaignName:job.campaignName,recipientCount:job.recipients.length,
-      caller:settings.number,agent:settings.agent,concurrency:settings.concurrency,dialDelaySeconds:4,retries:(job.totalAttempts??2)===2,maxRetries:(job.totalAttempts??2)-1,totalAttempts:job.totalAttempts??2,retryIntervalMinutes:(job.totalAttempts??2)===2?retrySettings.retryIntervalMinutes(job.type):0,
+      caller:settings.number,agent:settings.agent,concurrency:settings.concurrency,dialDelaySeconds:4,retries:(job.totalAttempts??2)>1,maxRetries:(job.totalAttempts??2)-1,totalAttempts:job.totalAttempts??2,retryIntervalMinutes:(job.totalAttempts??2)>1?retrySettings.retryIntervalMinutes(job.type):0,
       callingHours:{timeZone:'Asia/Calcutta',from:`${startHour}:00`,to:'18:00',days:'Every day'},
       fingerprint,csvPath,attemptedAt:new Date().toISOString()};
     // Durable intent BEFORE clicking. Never retry an uncertain submission.
