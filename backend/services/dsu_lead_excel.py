@@ -119,12 +119,12 @@ def export(db, account, rows, layout='detailed'):
     allowed = set()
     for start in range(0, len(ids), 500):
         model = li.LeadSquaredLead
-        records = db.query(model).filter(model.account_id == 1,
-                                         model.created_on >= li.dsu.DSU_SEASON_START,
+        records = db.query(model).filter(model.account_id == account.id,
+                                         model.created_on >= li.intelligence_inception(account.id),
                                          model.prospect_id.in_(ids[start:start+500])).all()
-        allowed.update(r.prospect_id for r in records if li.paid(r))
+        allowed.update(r.prospect_id for r in records if li.paid(r, account.id))
     if allowed != set(ids):
-        raise HTTPException(403, 'Selection unavailable. Refresh the DSU report.')
+        raise HTTPException(403, 'Selection unavailable. Refresh Lead Intelligence.')
     credentials = li._get_lsq_credentials(account)
     with ThreadPoolExecutor(max_workers=3) as pool:
         contacts = list(pool.map(lambda pid: contact(credentials, pid), ids))

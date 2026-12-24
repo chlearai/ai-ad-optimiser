@@ -106,7 +106,7 @@ def shared_paid_campaign_course(campaign: str, is_dsi: bool) -> Optional[str]:
 def _report_lead_course(lead: LeadSquaredLead, is_dsi: bool, include_meta=False) -> Optional[str]:
     tag = shared_paid_source(lead.source, lead.student_source)
     if tag == "CHL-META":
-        return shared_paid_campaign_course(lead.source_campaign, is_dsi) if include_meta and not is_dsi else None
+        return shared_paid_campaign_course(lead.source_campaign, is_dsi) if include_meta else None
     if tag == "CHL-GGL":
         return shared_paid_campaign_course(lead.source_campaign, is_dsi)
     return lead.course or ""
