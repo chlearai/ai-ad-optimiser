@@ -817,11 +817,12 @@ def _dsi_meta_by_course(start_date, end_date):
     return spend, statuses, error
 
 
-def _dsi_google_by_course(start_date, end_date, *, include_legacy=True):
+def _dsi_google_by_course(start_date, end_date, *, include_legacy=True, require_live=False):
     spend = defaultdict(float)
     live_start = max(start_date, DSI_NEW_ACCOUNT_START)
     if live_start <= end_date:
-        for course, amount in _fetch_dsi_google_ads_spend_safe(live_start, end_date).items():
+        fetch = _fetch_dsi_google_ads_spend if require_live else _fetch_dsi_google_ads_spend_safe
+        for course, amount in fetch(live_start, end_date).items():
             spend[_rollup_to_dept(course)] += amount
     if include_legacy and start_date <= end_date and start_date < DSI_NEW_ACCOUNT_START:
         for course, amount in _fetch_dsi_legacy_spend(start_date, end_date).items():
@@ -843,16 +844,19 @@ def dsi_report_total(rows, count_keys=(), *, meta_error=None):
     return total
 
 
-def _dsi_performance(start_date, end_date, *, daily=False):
+def _dsi_performance(start_date, end_date, *, daily=False, google_only=False):
     if start_date > end_date:
         return [], None
-    google = _dsi_google_by_course(start_date, end_date, include_legacy=not daily)
-    meta, _, meta_error = _dsi_meta_by_course(start_date, end_date)
+    google = _dsi_google_by_course(start_date, end_date, include_legacy=not daily,
+                                   require_live=google_only)
+    meta, _, meta_error = (defaultdict(float), {}, None) if google_only else _dsi_meta_by_course(start_date, end_date)
     counts = defaultdict(lambda: {"leads": 0, "google_leads": 0, "meta_leads": 0})
     for lead in _fetch_dsi_lsq_leads(start_date, end_date):
+        platform = dsi_lead_platform(lead)
+        if google_only and platform != "google":
+            continue
         row = counts[_rollup_to_dept(lead["course"]) or "Unmapped"]
         row["leads"] += 1
-        platform = dsi_lead_platform(lead)
         if platform:
             row[f"{platform}_leads"] += 1
 
@@ -980,17 +984,19 @@ DSI_T4_TARGETS = {
 }
 
 
-def fetch_dsi_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
-    google = _dsi_google_by_course(start_date, end_date)
-    meta, _, meta_error = _dsi_meta_by_course(start_date, end_date)
+def fetch_dsi_application_mis(start_date: str, end_date: str, *, google_only=False) -> Dict[str, Any]:
+    google = _dsi_google_by_course(start_date, end_date, require_live=google_only)
+    meta, _, meta_error = (defaultdict(float), {}, None) if google_only else _dsi_meta_by_course(start_date, end_date)
     counts = defaultdict(lambda: {"submitted": 0, "google_submitted": 0, "meta_submitted": 0})
     if start_date <= end_date:
         for lead in _fetch_dsi_lsq_leads(start_date, end_date):
             if (lead["application_status"] or "").strip().lower() not in APPLICATION_SUBMITTED_STATUSES:
                 continue
+            platform = dsi_lead_platform(lead)
+            if google_only and platform != "google":
+                continue
             row = counts[_rollup_to_dept(lead["course"]) or "Unmapped"]
             row["submitted"] += 1
-            platform = dsi_lead_platform(lead)
             if platform:
                 row[f"{platform}_submitted"] += 1
 
