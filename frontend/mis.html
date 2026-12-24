@@ -2194,8 +2194,8 @@
             const label = t1RangeLabel(dsiT1Range);
             const custom = dsiT1Range.preset === 'custom';
             return `
-                <div style="display:flex;align-items:center;justify-content:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.5rem;">
-                    <span>Daily</span>
+                <div style="display:flex;align-items:center;gap:.3rem;flex-wrap:wrap;">
+                    <span>Daily Performance</span>
                     <label class="dsu-mode-row" style="margin:0 0.35rem">
                         <input type="radio" name="dsiT1Mode" value="yesterday" ${dsiT1Range.preset==='yesterday'?'checked':''} onchange="dsiT1Preset('yesterday')">
                         <span>Yesterday</span>
@@ -2222,13 +2222,24 @@
 
         $('reportContent').innerHTML = `
             ${dsiTabBar()}
-            <div class="card">${dsiT1DateSelector()}</div>
-            <div class="report-tables-flex" style="gap:16px;margin-top:16px">
-                <div class="report-container">${dsiMetricTable('Daily — ' + dailyDates, d.rows, d.total, columns, true)}</div>
-                <div class="report-container">${dsiMetricTable('Cumulative — ' + cumulativeDates, c.rows, c.total, columns, true)}</div>
-            </div>
-            ${dsiMetaNotice(d.meta_error || c.meta_error)}
-            <p>${escapeHtml(data.gst_note)}</p>
+            <section class="card dsu-performance-card" aria-label="DSI Course Performance Report">
+                <div class="card-header"><div class="report-title">DSI Course Performance Report</div></div>
+                <div class="dsu-course-tables">
+                    <div class="report-container dsu-course-panel">
+                        <div class="report-controls-row">${dsiT1DateSelector()}</div>
+                        ${dsiMetricTable(dailyDates, d.rows, d.total, columns, true)}
+                    </div>
+                    <div class="report-container dsu-course-panel">
+                        <div class="report-controls-row">
+                            <span>Cumulative Performance</span>
+                            <span class="dsu-range-label">${escapeHtml(cumulativeDates)}</span>
+                        </div>
+                        ${dsiMetricTable(cumulativeDates, c.rows, c.total, columns, true)}
+                    </div>
+                </div>
+                ${dsiMetaNotice(d.meta_error || c.meta_error)}
+                <p>${escapeHtml(data.gst_note)}</p>
+            </section>
         `;
     }
 
@@ -2237,7 +2248,8 @@
             ['course', 'COURSE'], ['submitted', 'SUBMITTED APPLS.'], ['google_submitted', 'GOOGLE APPLS.'],
             ['meta_submitted', 'META APPLS.'], ['cpa', 'CPA', true], ...dsiSpendColumns,
         ];
-        $('reportContent').innerHTML = `${dsiTabBar()}<div class="card">
+        $('reportContent').innerHTML = `${dsiTabBar()}<div class="card dsu-performance-card">
+            <div class="card-header"><div class="report-title">DSI Application MIS</div></div>
             ${dsiMetricTable('Application MIS', data.rows, data.grand_total, columns)}
             ${dsiMetaNotice(data.meta_error)}
         </div>`;
@@ -2313,9 +2325,9 @@
 
         $('reportContent').innerHTML = `
             ${dsiTabBar()}
-            <div class="card" style="padding:0.75rem">
+            <div class="card dsu-performance-card">
                 <div class="card-header" style="flex-wrap:wrap;margin-bottom:0.5rem">
-                    <div class="report-title" style="font-size:0.9rem">Budget MIS</div>
+                    <div class="report-title" >DSI Budget MIS</div>
                 </div>
 
                 <!-- Budget Received Entry Form -->
