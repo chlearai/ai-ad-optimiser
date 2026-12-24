@@ -52,8 +52,8 @@ def dsi_bundle(db, start, end):
     inception = perf["t2_start"]
     apps = fetch_dsi_application_mis(inception, end)
     if (inception > end or perf["t1_start"] != start or perf["t1_end"] != end
-            or perf["t2_end"] != end or apps["meta_error"]
-            or any(perf[key]["meta_error"] for key in ("daily", "cumulative"))):
+            or perf["t2_end"] != end or apps["start_date"] != inception
+            or apps["end_date"] != end):
         raise HTTPException(503, "Incomplete DSI MIS")
 
     def performance_rows(key):
