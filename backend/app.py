@@ -18,6 +18,7 @@ from backend.routes import sakha
 from backend.routes import mini_robos
 from backend.routes import adguard_v1
 from backend.routes import billing, exotel
+from backend.routes.billing_desk import router as billing_desk_router
 from fastapi.staticfiles import StaticFiles
 
 from backend.db.database import init_db
@@ -115,6 +116,7 @@ app.include_router(crm.router)
 app.include_router(dsu_report.router)
 app.include_router(dsi_report.router)
 app.include_router(revenueops.router)
+app.include_router(billing_desk_router)
 app.include_router(mantri.router)
 app.include_router(mis_mantri.router)
 app.include_router(salesforce_mantri.router)
@@ -134,10 +136,24 @@ import threading
 
 @app.on_event("startup")
 def on_startup():
+    app.state.billing_ready = False
     try:
         init_db()
+        from backend.db.database import engine, get_active_db, DATABASE_URL
+        from sqlalchemy import text
+        if DATABASE_URL and get_active_db() == "sqlite":
+            raise RuntimeError("Configured database unavailable, declining billing traffic")
+        with engine.connect() as conn:
+            conn.execute(text(
+                "SELECT c.id, i.id, p.id, a.company, s.prefix, b.snapshot, r.request_id "
+                "FROM rev_clients c, rev_invoices i, rev_payments p, rev_billing_companies a, "
+                "rev_issuer_profiles s, rev_invoice_issues b, rev_billing_receipts r WHERE 1=0"
+            ))
+        app.state.billing_ready = True
     except Exception as e:
         logger.error(f"Failed to init DB on startup: {e}")
+        if os.getenv("RAILWAY_GIT_COMMIT_SHA"):
+            return
     try:
         threading.Thread(target=start_scheduler, daemon=True).start()
     except Exception as e:
@@ -153,6 +169,8 @@ def on_shutdown():
 
 @app.get("/health")
 def health_check():
+    if os.getenv("RAILWAY_GIT_COMMIT_SHA") and not getattr(app.state, "billing_ready", False):
+        return JSONResponse({"status":"not ready"}, status_code=503)
     return {
         "status": "ok",
         "port": os.getenv("PORT", "8000"),
@@ -260,7 +278,8 @@ def get_mis_ui(request: Request):
 @app.get("/revenueops", response_class=HTMLResponse)
 def get_revenueops_ui(request: Request):
     frontend_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frontend")
-    html_path = os.path.join(frontend_dir, "revenueops.html")
+    page = "revenueops.html" if request.query_params.get("classic") == "1" else "billing.html"
+    html_path = os.path.join(frontend_dir, page)
     if os.path.exists(html_path):
         with open(html_path, "r", encoding="utf-8") as f:
             return HTMLResponse(content=f.read())

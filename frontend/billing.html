@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RevenueOps · Billing</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#16293d;font:14px/1.48 "Segoe UI",Arial,sans-serif;--ink:#10283e;--accent:#006958;--line:#dee5ec}
+body.sakha{--accent:#5046ab;--ink:#222447}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(24px,3vw,34px);letter-spacing:-1px}h2{font-size:19px;letter-spacing:-.4px}h3{font-size:15px}
+small,.muted{color:#57697b;font-size:13px}small{display:block}a{color:var(--accent);text-decoration:none;font-weight:600}
+button,input,select,textarea{font:inherit;color:inherit;background:white;padding:10px 13px;border-radius:8px;border:1px solid #cbd6df;max-width:100%}
+button,select{cursor:pointer}button{font-weight:600}button:hover{background:#f1f6fa}button:disabled{opacity:.55;cursor:default}
+button.primary{background:var(--accent);border-color:transparent;color:white}button.primary:hover{filter:brightness(1.13)}
+:focus-visible{outline:3px solid #36a6e6;outline-offset:2px}
+aside{position:fixed;inset:0 auto 0 0;width:224px;background:var(--ink);color:#eef5fb;display:flex;flex-direction:column;gap:22px;padding:28px 16px;overflow:auto}
+.brand{display:flex;gap:10px;align-items:center;font-weight:700;font-size:20px;color:white;letter-spacing:-.6px}
+.logo{width:33px;height:33px;background:#71e0c5;display:inline-grid;place-content:center;border-radius:9px;color:#122e3e;font-weight:800;font-size:17px}
+aside select{width:100%;background:#ffffff10;border-color:#ffffff40;color:white;font-weight:600}option{background:white;color:#152941}
+nav{display:grid;gap:5px}nav button,aside a.link{display:flex;align-items:center;gap:12px;text-align:left;color:#c1d1df;border:0;background:none;padding:12px;font-weight:500}
+nav button:hover,nav button.on,aside a.link:hover{color:white;background:#ffffff18;border-radius:8px}
+nav button.on{box-shadow:inset 3px 0 #71e0c5}svg{width:19px;height:19px;flex:none}aside section{margin-top:auto}
+main{margin-left:224px;padding:34px clamp(18px,3vw,56px);max-width:1680px}
+header,.row,.tools,.actions,footer{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+header{margin-bottom:26px}.actions{justify-content:flex-end;gap:8px}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:20px 0}
+.card{background:white;border:1px solid var(--line);border-radius:14px;overflow:hidden;margin:16px 0;box-shadow:0 2px 4px #1f345004}
+.metrics .card{margin:0;padding:19px}.metrics strong{font-size:clamp(18px,1.75vw,30px);display:block;letter-spacing:-.7px;overflow-wrap:anywhere;margin-top:6px;font-variant-numeric:tabular-nums}
+.positive{color:#00725e}.late{color:#ac441f}.tools,.pad{padding:20px}.tools input{min-width:120px;flex:1;max-width:320px}
+.scroll{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}
+td,th{padding:15px 18px;border-top:1px solid #e8edf2;white-space:nowrap}
+th{font-size:12px;color:#53667a;background:#f8fafc;font-weight:600}
+td.num,th.num{text-align:right}td button,.text{border:0;color:var(--accent);padding:4px 0;background:none}
+tr:hover td{background:#f8fbfc}.pill{display:inline-block;background:#edf1f6;color:#485b73;border-radius:20px;padding:4px 10px;font-size:12px;font-weight:600}
+.pill.Paid,.pill.active,.pill.CHLEAR{background:#dcf6ed;color:#00624e}.pill.Overdue{background:#fff0db;color:#9b420b}.pill.Sakha{background:#efedff;color:#4d44aa}
+.empty{text-align:center;padding:38px 18px;color:#586b80}.banner{background:#e7f0f6;padding:16px 20px;border-radius:12px;margin-bottom:14px}
+dialog{width:min(790px,96vw);max-height:94dvh;padding:0;border:none;border-radius:16px;color:inherit;box-shadow:0 30px 80px #10283e28}
+dialog::backdrop{background:#10223477}dialog header,footer{padding:16px 22px;background:#fff;margin:0;border-bottom:1px solid var(--line)}
+footer{border:0;border-top:1px solid var(--line);position:sticky;bottom:0;z-index:1}
+fieldset{border:0;padding:0;margin:0;min-width:0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-bottom:18px}
+label{display:grid;gap:5px;font-weight:600;font-size:13px;min-width:0}label input,label select,label textarea{width:100%;font-weight:400;font-size:14px}
+.span{grid-column:1/-1}.line{display:grid;grid-template-columns:1fr 90px 140px auto;gap:8px;align-items:end;margin:10px 0}
+.paper{padding:30px;overflow-wrap:anywhere}.paper section{white-space:pre-line}.paper td,.paper th{white-space:normal;padding:10px 6px}.paper .row{align-items:start;margin-bottom:28px}
+.paper h1{color:var(--accent)}.paper .sum{text-align:right;margin:18px 0}.paper section{max-width:55%}
+#error{color:#a4311e;background:#fff3ee;padding:10px 20px}#error:empty{display:none}
+#toast{position:fixed;bottom:20px;right:20px;background:#153349;color:white;border-radius:10px;padding:12px 18px;max-width:90vw}#toast:empty{display:none}
+@media(max-width:1100px){.metrics{grid-template-columns:1fr 1fr}}
+@media(max-width:800px){aside{position:static;width:auto;padding:14px;gap:12px;display:grid;grid-template-columns:1fr 1fr}aside select{min-width:0}nav,aside section{display:flex;grid-column:1/-1;overflow:auto;white-space:nowrap}nav button,aside a.link{padding:10px}aside section{justify-content:space-between}main{margin:0;padding:18px 12px}.metrics{gap:8px}.metrics .card,.tools,.pad,.paper{padding:12px}.line{grid-template-columns:1fr 1fr auto}.line label:first-child{grid-column:1/-1}.grid{grid-template-columns:1fr}.brand{font-size:16px}.paper section{max-width:100%}.paper table{font-size:12px}.paper .num{white-space:nowrap}.paper{overflow:auto}}
+@media print{body{background:white}aside,main,dialog,footer,#toast{display:none!important}#print{display:block!important}.paper{padding:0}.paper tr{break-inside:avoid}@page{margin:16mm}}
+</style></head>
+<body>
+<aside><a class="brand" href="/"><span class="logo">R</span>RevenueOps</a>
+<select id="scope" aria-label="Billing company"><option>All companies</option><option>CHLEAR</option><option>Sakha</option><option>Unassigned</option></select>
+<nav aria-label="Billing"></nav>
+<section><a class="link" href="/revenueops?classic=1">Classic workspace ↗</a><a class="link" href="/">← Back to home</a></section></aside>
+<main><header><div><small id="context">RevenueOps</small><h1 id="title">Overview</h1></div><div class="actions" id="actions"></div></header>
+<div id="content" aria-live="polite">Loading accounts…</div></main>
+<dialog id="modal" aria-labelledby="modalTitle"></dialog><div id="toast" role="status"></div><div id="print" hidden></div>
+<script src="/static/billing-companies.js"></script><script src="/static/billing.js"></script>
+</body></html>

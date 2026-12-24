@@ -372,6 +372,7 @@
                     <div class="card-header">
                         <span class="card-title">Client/Brand</span>
                         <div class="filters">
+                            <button id="companyPicker" class="btn btn-primary btn-sm hidden" onclick="openCompanies()">Assign billing companies</button>
                             <input class="filter-input" placeholder="Search..." id="clientSearch" oninput="loadClients()">
                             <select class="filter-select" id="clientStatusFilter" onchange="loadClients()">
                                 <option value="">All Status</option><option value="active">Active</option><option value="paused">Paused</option><option value="closed">Closed</option><option value="on_hold">On Hold</option>
@@ -640,6 +641,7 @@ async function checkAuth(){
     if(currentUser && (currentUser.role==='admin' || currentUser.role==='superadmin')){
         const wrap=$('dashAccountFilterWrap');if(wrap){wrap.classList.remove('hidden');}
         const ahBtn=$('revActivityHistoryBtn');if(ahBtn){ahBtn.classList.remove('hidden');}
+        $('companyPicker').classList.remove('hidden');
     }
     // close dropdown on panel switch
     closeDashAccountFilter();
@@ -887,7 +889,7 @@ function renderInvoices(){
     $('invoicesTable').querySelector('tbody').innerHTML=page.map(i=>{
         const aiBadge = i.source === 'ai_upload' ? ' <span class="badge badge-blue" style="font-size:0.62rem;padding:0.1rem 0.3rem;" title="Created via AI upload">🤖 AI</span>' : '';
         return `<tr>
-        <td style="font-weight:600">${i.invoice_number}${aiBadge}</td><td>${i.client_name||'—'}</td><td>${i.business_manager_name||'—'}</td>
+        <td style="font-weight:600">${i.invoice_number}${aiBadge}${['sakha_company','sakha_user'].includes(i.billing_type)?' <span class="badge badge-blue">Sakha CRM</span>':''}</td><td>${i.client_name||'—'}</td><td>${i.business_manager_name||'—'}</td>
         <td>${fmtDate(i.invoice_date)}</td><td>${fmt(i.invoice_amount)}</td><td style="color:var(--success)">${fmt(i.amount_received)}</td>
         <td style="color:${i.outstanding_amount>0?'var(--danger)':'var(--success)'};font-weight:600">${fmt(i.outstanding_amount)}</td>
         <td>${fmtDate(i.due_date)}</td><td>${overdueBadge(i.overdue_days)}</td><td>${statusBadge(i.invoice_status)}</td>
@@ -922,27 +924,81 @@ async function openInvoiceModal(edit=null){
         <div class="form-row"><div class="form-group"><label>Invoice Date</label><input type="date" id="m_invDate" value="${edit?edit.invoice_date:new Date().toISOString().split('T')[0]}"></div>
         <div class="form-group"><label>Due Date</label><input type="date" id="m_invDue" value="${edit?edit.due_date||'':''}"></div></div>
         <div class="form-row"><div class="form-group"><label>Amount *</label><input type="number" id="m_invAmount" value="${edit?edit.invoice_amount:''}"></div>
-        <div class="form-group"><label>Billing Type</label><select id="m_invBilling"><option value="">Select</option><option value="monthly_retainer" ${edit&&edit.billing_type==='monthly_retainer'?'selected':''}>Monthly Retainer</option><option value="one_time_project" ${edit&&edit.billing_type==='one_time_project'?'selected':''}>One-time Project</option><option value="percentage_media" ${edit&&edit.billing_type==='percentage_media'?'selected':''}>% on Media</option><option value="fixed_plus_percentage" ${edit&&edit.billing_type==='fixed_plus_percentage'?'selected':''}>Fixed + %</option><option value="creative_package" ${edit&&edit.billing_type==='creative_package'?'selected':''}>Creative Package</option><option value="website_milestone" ${edit&&edit.billing_type==='website_milestone'?'selected':''}>Website Milestone</option><option value="performance_incentive" ${edit&&edit.billing_type==='performance_incentive'?'selected':''}>Performance/Incentive</option></select></div></div>
+        <div class="form-group"><label>Billing Type</label><select id="m_invBilling"><option value="">Select</option><option value="sakha_company" ${edit?.billing_type==='sakha_company'?'selected':''}>Sakha CRM · Per company</option><option value="sakha_user" ${edit?.billing_type==='sakha_user'?'selected':''}>Sakha CRM · Per user</option><option value="monthly_retainer" ${edit&&edit.billing_type==='monthly_retainer'?'selected':''}>Monthly Retainer</option><option value="one_time_project" ${edit&&edit.billing_type==='one_time_project'?'selected':''}>One-time Project</option><option value="percentage_media" ${edit&&edit.billing_type==='percentage_media'?'selected':''}>% on Media</option><option value="fixed_plus_percentage" ${edit&&edit.billing_type==='fixed_plus_percentage'?'selected':''}>Fixed + %</option><option value="creative_package" ${edit&&edit.billing_type==='creative_package'?'selected':''}>Creative Package</option><option value="website_milestone" ${edit&&edit.billing_type==='website_milestone'?'selected':''}>Website Milestone</option><option value="performance_incentive" ${edit&&edit.billing_type==='performance_incentive'?'selected':''}>Performance/Incentive</option></select></div></div>
+        <div id="sakhaCharges" hidden>
+            <div class="form-row">
+                <div class="form-group"><label for="sakhaRate" id="rateCaption"></label>
+                    <input id="sakhaRate" type="number" min="0.01" step="0.01" required></div>
+                <div class="form-group" id="userCount"><label for="sakhaUsers">Billable users</label>
+                    <input id="sakhaUsers" type="number" min="1" step="1" required></div>
+            </div>
+            <p style="margin-bottom:12px" id="sakhaTotal" aria-live="polite"></p>
+        </div>
         <div class="form-row"><div class="form-group"><label>Invoice Period From</label><input type="date" id="m_invPeriodFrom" value="${edit&&edit.invoice_period?edit.invoice_period.split(' to ')[0]:''}"></div>
         <div class="form-group"><label>Invoice Period To</label><input type="date" id="m_invPeriodTo" value="${edit&&edit.invoice_period?edit.invoice_period.split(' to ')[1]:''}"></div></div>
         <div class="form-row"><div class="form-group"><label>Status</label><select id="m_invStatus"><option value="not_raised" ${edit&&edit.invoice_status==='not_raised'?'selected':''}>Not Raised</option><option value="invoice_raised" ${edit&&edit.invoice_status==='invoice_raised'?'selected':''}>Raised</option><option value="sent_to_client" ${edit&&edit.invoice_status==='sent_to_client'?'selected':''}>Sent</option><option value="partially_paid" ${edit&&edit.invoice_status==='partially_paid'?'selected':''}>Partially Paid</option><option value="paid" ${edit&&edit.invoice_status==='paid'?'selected':''}>Paid</option><option value="overdue" ${edit&&edit.invoice_status==='overdue'?'selected':''}>Overdue</option><option value="disputed" ${edit&&edit.invoice_status==='disputed'?'selected':''}>Disputed</option><option value="cancelled" ${edit&&edit.invoice_status==='cancelled'?'selected':''}>Cancelled</option><option value="credit_note_issued" ${edit&&edit.invoice_status==='credit_note_issued'?'selected':''}>Credit Note</option></select></div></div>
-        <div class="form-group"><label>Remarks</label><textarea id="m_invRemarks">${edit?edit.remarks||'':''}</textarea></div>
+        <div class="form-group"><label>Remarks</label><textarea id="m_invRemarks">${escapeHtml(edit?.remarks||'')}</textarea></div>
     `;
+    const type = $('m_invBilling'), rate = $('sakhaRate'), users = $('sakhaUsers');
+    const amount = $('m_invAmount'), remarks = $('m_invRemarks');
+    const isSakha = () => ['sakha_company','sakha_user'].includes(type.value);
+    const original = isSakha() ? '' : amount.value;
+    const line = remarks.value.match(/^Sakha CRM · (\d+) (users?|company) × INR (\d+\.\d{2})(?:\n|$)/);
+    if (isSakha() && line) {
+        users.value = line[1];
+        rate.value = line[3];
+        remarks.value = remarks.value.slice(line[0].length);
+    }
+    function calculate() {
+        const perUser = type.value === 'sakha_user';
+        $('sakhaCharges').hidden = !isSakha();
+        amount.readOnly = isSakha();
+        if (!isSakha()) {
+            amount.value = original;
+            return;
+        }
+        $('rateCaption').textContent = perUser ? 'INR per user for this period' : 'INR per company for this period';
+        $('userCount').style.display = perUser ? '' : 'none';
+        const qty = perUser ? users.valueAsNumber : 1;
+        const paise = Math.round(rate.valueAsNumber * 100) * qty;
+        if (!rate.validity.valid || (perUser && !users.validity.valid) ||
+            !Number.isSafeInteger(paise) || paise <= 0 || paise > 1e14) {
+            amount.value = '';
+            $('sakhaTotal').textContent = 'Enter a positive rate and a whole number of billable users where applicable.';
+            return;
+        }
+        amount.value = (paise / 100).toFixed(2);
+        const unit = perUser ? (qty === 1 ? 'user' : 'users') : 'company';
+        const detail = `Sakha CRM · ${qty} ${unit} × INR ${rate.valueAsNumber.toFixed(2)}`;
+        $('sakhaTotal').textContent = detail + ' = ' + fmt(paise / 100);
+        return detail;
+    }
+    type.onchange = rate.oninput = users.oninput = calculate;
+    calculate();
     $('modalOverlay').style.display='flex';
-}
-
-async function saveModal(){
-    try{
-        if($('m_invClient')){
+    const save = $('modalSave');
+    save.onclick = async () => {
+        if (save.disabled) return;
+        save.disabled = true;
+        try {
+            const detail = isSakha() ? calculate() : null;
+            if (isSakha() && !detail) return toast('Check the Sakha rate and user count','error');
             const from=$('m_invPeriodFrom').value;const to=$('m_invPeriodTo').value;
             const period=(from||to)?`${from||''} to ${to||''}`:null;
             const data={client_id:parseInt($('m_invClient').value),invoice_number:$('m_invNumber').value,invoice_date:$('m_invDate').value,due_date:$('m_invDue').value||null,invoice_amount:parseFloat($('m_invAmount').value)||0,billing_type:$('m_invBilling').value||null,invoice_period:period,invoice_status:$('m_invStatus').value,payment_status:$('m_invStatus').value==='paid'?'paid':$('m_invStatus').value==='partially_paid'?'partially_paid':'unpaid',remarks:$('m_invRemarks').value};
+            if (detail) {
+                if (!from || !to || from > to) return toast('Enter a valid billing period','error');
+                data.remarks = [detail, data.remarks].filter(Boolean).join('\n');
+            }
             if(!data.client_id||!data.invoice_number||!data.invoice_amount){toast('Fill required fields','error');return}
             if(modalEditId)await api('PUT',`/invoices/${modalEditId}`,data);else await api('POST','/invoices',data);
             toast(modalEditId?'Invoice updated':'Invoice created');loadInvoices();closeModal();return;
+        } catch(e) {
+            toast(e.message,'error');
+        } finally {
+            save.disabled = false;
         }
-        if($('m_bmName')){await saveBMModal();return;}
-    }catch(e){toast(e.message,'error')}
+    };
 }
 
 function editInvoice(id){const i=invoices.find(x=>x.id===id);if(i)openInvoiceModal(i)}
@@ -1921,5 +1977,6 @@ window.addEventListener('DOMContentLoaded',async()=>{
     setInterval(checkDueReminders,60000); // check every minute
 });
 </script>
+<script src="/static/billing-companies.js"></script>
 </body>
 </html>

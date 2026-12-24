@@ -227,8 +227,8 @@ class RevInvoice(Base):
     reminders = relationship("RevReminder", back_populates="invoice", lazy="dynamic")
     bm = relationship("User", foreign_keys=[business_manager_id])
 
-    def to_dict(self):
-        total_paid = sum(p.amount for p in self.payments) if self.payments else 0
+    def to_dict(self, payment_rows=None):
+        total_paid = sum(p.amount for p in (self.payments if payment_rows is None else payment_rows))
         out = self.invoice_amount - total_paid if self.invoice_amount else 0
         od = 0
         if self.due_date:
@@ -424,6 +424,37 @@ class FollowupNote(Base):
             "created_by_name": self.creator.full_name or self.creator.email if self.creator else None,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
+
+
+class IssuerProfile(Base):
+    __tablename__ = "rev_issuer_profiles"
+    company = Column(String(16), primary_key=True)
+    prefix = Column(String(8), unique=True, nullable=False)
+    details = Column(JSON, nullable=False)
+    next_number = Column(Integer, nullable=False)
+    version = Column(Integer, nullable=False)
+    __mapper_args__ = {"version_id_col": version}
+
+
+class InvoiceIssue(Base):
+    __tablename__ = "rev_invoice_issues"
+    invoice_id = Column(Integer, ForeignKey("rev_invoices.id"), primary_key=True)
+    company = Column(String(16), nullable=False, index=True)
+    snapshot = Column(JSON, nullable=False)
+    request_id = Column(String(64), nullable=False, unique=True)
+    renewal_of = Column(Integer, unique=True)
+
+
+class BillingReceipt(Base):
+    __tablename__ = "rev_billing_receipts"
+    request_id = Column(String(64), primary_key=True)
+    payment_id = Column(Integer, ForeignKey("rev_payments.id"), nullable=False, unique=True)
+
+
+class BillingCompanyAssignment(Base):
+    __tablename__ = "rev_billing_companies"
+    client_id = Column(Integer, ForeignKey("rev_clients.id", ondelete="CASCADE"), primary_key=True)
+    company = Column(String(16), nullable=False)
 
 
 class AuditLog(Base):

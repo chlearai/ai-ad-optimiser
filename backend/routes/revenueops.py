@@ -7,7 +7,7 @@ import logging
 import os
 import re
 from datetime import datetime, date, timedelta
-from typing import Optional, List
+from typing import Optional, List, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -21,7 +21,7 @@ from backend.db.revenueops_models import (
     RevInvoice, InvoiceStatus, PaymentStatus, PaymentMode,
     RevPayment, RevDocument, DocType,
     RevReminder, ReminderType, ReminderPriority, ReminderStatus,
-    FollowupNote, AuditLog, RevSetting, RevRole,
+    FollowupNote, AuditLog, RevSetting, RevRole, BillingCompanyAssignment, InvoiceIssue, BillingReceipt,
 )
 from backend.services.activity_log import log_activity
 from backend.routes.auth import get_current_user_required
@@ -167,7 +167,7 @@ def _bm_filter(query, user: User, bm_col):
     return query
 
 
-def _generate_invoice_reminders(inv: RevInvoice, db: Session):
+def _generate_invoice_reminders(inv: RevInvoice, db: Session, commit=True):
     """Auto-create due-date reminders for an invoice."""
     if not inv.due_date or inv.invoice_status in (InvoiceStatus.CANCELLED.value, InvoiceStatus.PAID.value):
         return
@@ -217,7 +217,8 @@ def _generate_invoice_reminders(inv: RevInvoice, db: Session):
         })
     for r in reminders_to_create:
         db.add(RevReminder(**r))
-    db.commit()
+    if commit:
+        db.commit()
 
 
 # ============================================================
@@ -273,6 +274,52 @@ def list_clients(search: Optional[str] = None, status: Optional[str] = None, bm:
         ).first()
         result.append(_client_view_dict(rc, account))
     return result
+
+
+Company = Literal["Unassigned", "CHLEAR", "Sakha", "Both"]
+
+
+class CompanyChange(BaseModel):
+    id: int
+    previous: Company
+    company: Company
+
+
+@router.get("/billing-companies")
+def billing_companies(db: Session = Depends(get_db), user: User = Depends(get_current_user_required)):
+    _check_rev_role(user, [])
+    assignments = {r.client_id: r.company for r in db.query(BillingCompanyAssignment)}
+    return [dict(id=c["id"], name=c["client_name"], legal=c.get("brand_name"),
+                 status=c.get("client_status"), company=assignments.get(c["id"], "Unassigned"))
+            for c in list_clients(db=db, user=user)]
+
+
+@router.put("/billing-companies")
+def assign_companies(changes: List[CompanyChange], db: Session = Depends(get_db),
+                     user: User = Depends(get_current_user_required)):
+    _check_rev_role(user, [])
+    ids = {item.id for item in changes}
+    if len(ids) != len(changes):
+        raise HTTPException(422, "Duplicate client")
+    clients = db.query(RevClient).filter(RevClient.id.in_(ids)).order_by(RevClient.id).with_for_update().all()
+    if len(clients) != len(ids):
+        raise HTTPException(409, "Client list changed. Reopen the list.")
+    rows = {r.client_id: r for r in db.query(BillingCompanyAssignment).filter(
+        BillingCompanyAssignment.client_id.in_(ids))}
+    for item in changes:
+        old = rows[item.id].company if item.id in rows else "Unassigned"
+        if old != item.previous:
+            raise HTTPException(409, "Assignments changed. Reopen the list before saving.")
+    for item in changes:
+        if item.previous == item.company:
+            continue
+        row = rows.get(item.id) or BillingCompanyAssignment(client_id=item.id)
+        row.company = item.company
+        db.add(row)
+        db.add(AuditLog(user_id=user.id, action="assign_company", entity_type="rev_client",
+                        entity_id=item.id, old_value=item.previous, new_value=item.company))
+    db.commit()
+    return {"saved": True}
 
 
 class ClientBillingQuickUpdate(BaseModel):
@@ -1014,6 +1061,8 @@ async def upload_invoice_extract(
 
 @router.put("/invoices/{invoice_id}")
 def update_invoice(invoice_id: int, req: InvoiceUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user_required)):
+    if db.get(InvoiceIssue, invoice_id):
+        raise HTTPException(409, "Issued invoices are locked. Open RevenueOps to record payments.")
     _check_rev_role(user, ["admin", "finance"])
     inv = db.query(RevInvoice).filter(RevInvoice.id == invoice_id).first()
     if not inv:
@@ -1047,6 +1096,8 @@ def update_invoice(invoice_id: int, req: InvoiceUpdate, db: Session = Depends(ge
 
 @router.delete("/invoices/{invoice_id}")
 def delete_invoice(invoice_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user_required)):
+    if db.get(InvoiceIssue, invoice_id):
+        raise HTTPException(409, "Issued invoices are locked")
     if user.role not in ("admin", "superadmin"):
         raise HTTPException(status_code=403, detail="Only admin can delete invoices")
     inv = db.query(RevInvoice).filter(RevInvoice.id == invoice_id).first()
@@ -1107,6 +1158,8 @@ def list_payments(
 
 @router.post("/payments")
 def create_payment(req: PaymentCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user_required)):
+    if db.get(InvoiceIssue, req.invoice_id):
+        raise HTTPException(409, "Record this payment in the new RevenueOps workspace")
     _check_rev_role(user, ["admin", "finance"])
     inv = db.query(RevInvoice).filter(RevInvoice.id == req.invoice_id).first()
     if not inv:
@@ -1151,6 +1204,8 @@ def create_payment(req: PaymentCreate, db: Session = Depends(get_db), user: User
 
 @router.put("/payments/{payment_id}")
 def update_payment(payment_id: int, req: PaymentUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user_required)):
+    if db.query(BillingReceipt).filter_by(payment_id=payment_id).first():
+        raise HTTPException(409, "Posted receipts are locked")
     _check_rev_role(user, ["admin", "finance"])
     p = db.query(RevPayment).filter(RevPayment.id == payment_id).first()
     if not p:
@@ -1167,6 +1222,8 @@ def update_payment(payment_id: int, req: PaymentUpdate, db: Session = Depends(ge
 
 @router.delete("/payments/{payment_id}")
 def delete_payment(payment_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user_required)):
+    if db.query(BillingReceipt).filter_by(payment_id=payment_id).first():
+        raise HTTPException(409, "Posted receipts are locked")
     if user.role not in ("admin", "superadmin"):
         raise HTTPException(status_code=403, detail="Only admin can delete payments")
     p = db.query(RevPayment).filter(RevPayment.id == payment_id).first()
