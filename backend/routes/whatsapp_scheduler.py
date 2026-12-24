@@ -89,7 +89,7 @@ class Status(BaseModel):
 def sender(ident: str, event: Status, response: Response, x_delivery_key: str = Header(...),
            db=Depends(get_db)):
     response.headers["Cache-Control"]="no-store"
-    if ident.startswith("chlear-mis-"):
+    if ident.startswith(("chlear-mis-", "chlear-dsi-mis-")):
         from backend.services.chlear_mis import bundle
         return bundle(db, x_delivery_key, ident, event.state)
     job = db.query(Delivery).filter_by(id=ident).with_for_update().first()
