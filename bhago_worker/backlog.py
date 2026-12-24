@@ -16,21 +16,52 @@ def remaining_lead_attempts(recipient):
     prior = recipient.get('prior_calls', [])
     if prior and is_merch_catchup(recipient, recipient.get('_merch_catchup_day')):
         return 1
-    return 2 - len(prior)
+    return 2 - len(recipient.get('_retry_cycle', prior))
 
 
-def eligible(recipients, today, states, moment=None, lead_callbacks=False, phone_history=None, blocked_phones=None, merch_catchup=False):
+def lead_repeat_decision(calls, today):
+    """Keep the current cycle until two attempts, then allow a new cycle two IST dates later."""
+    from outcomes import lead_has_connected, lead_is_unconnected
+    from insightdesk_bridge import IST
+    if lead_has_connected(calls):
+        return [], 'Previously answered'
+    if calls and not lead_is_unconnected(calls):
+        return [], 'Previous outcome does not confirm no connection'
+    cycle = []
+    for call in calls:
+        try:
+            stamp = dt.datetime.fromisoformat(call['Time'].replace('Z', '+00:00'))
+            day = stamp.astimezone(IST).date() if stamp.tzinfo else stamp.date()
+        except (KeyError, ValueError, TypeError):
+            return [], 'Prior attempt date unavailable'
+        if len(cycle) >= 2 and (day - cycle[-1]).days >= 2:
+            cycle = []
+        cycle.append(day)
+    if len(cycle) >= 2:
+        if (today - cycle[-1]).days < 2:
+            return cycle, 'Two attempts recorded; eligible two days after the last attempt'
+        cycle = []
+    return cycle, None
+
+
+def eligible(recipients, today, states, moment=None, lead_callbacks=False, phone_history=None, blocked_phones=None, merch_catchup=False, rejections=None):
     yesterday=today-dt.timedelta(days=1)
     result=[]
     for recipient in recipients:
-        if recipient['phone'] in (blocked_phones or set()):continue
+        def reject(reason):
+            if rejections is not None:
+                ref = recipient['source_ref']
+                rejections.append(f"{ref.get('title', ref.get('source'))}, row {ref['row']}: {reason}")
+        if recipient['phone'] in (blocked_phones or set()):
+            reject('Queued or awaiting verification in an open campaign')
+            continue
         full_merch = merch_catchup and is_merch_catchup(recipient, today.isoformat())
-        if not full_merch and (not recipient.get('sourceDate') or dt.date.fromisoformat(recipient['sourceDate']) > yesterday):
+        if not full_merch and (not recipient.get('sourceDate') or dt.date.fromisoformat(recipient['sourceDate']) > (today if phone_history is not None else yesterday)):
             continue
         prior=states.get(recipient['source_ref']['row_id'])
         callback=None
         if prior:
-            if prior.get('signature')!=signature(recipient):
+            if prior.get('signature')!=signature(recipient) and phone_history is None:
                 # A new END/date/vehicle cycle requires a fresh source record; never borrow old outcomes.
                 continue
             if lead_callbacks and prior.get('state')=='complete':
@@ -38,7 +69,7 @@ def eligible(recipients, today, states, moment=None, lead_callbacks=False, phone
                 callback=callback_plan(prior.get('calls',[]))
                 if callback and (callback['state']!='scheduled' or dt.datetime.fromisoformat(callback['due_at']) > (moment or dt.datetime.combine(today,dt.time(10),IST))):
                     continue
-            if prior.get('state') in ('submitted','complete','uncertain','awaiting_second_attempt','held_review') and not callback:
+            if phone_history is None and prior.get('state') in ('submitted','complete','uncertain','awaiting_second_attempt','held_review') and not callback:
                 continue
         row=dict(recipient)
         if full_merch:
@@ -46,15 +77,21 @@ def eligible(recipients, today, states, moment=None, lead_callbacks=False, phone
         if phone_history is not None:
             from outcomes import merge_calls, lead_has_connected, lead_is_unconnected, TERMINAL
             known=merge_calls(phone_history.get(recipient['phone'],[]),(prior or {}).get('calls',[]))
-            if lead_has_connected(known):continue
+            if lead_has_connected(known):
+                reject('Previously answered')
+                continue
             if full_merch:
                 if any(c.get('Status','').casefold() not in TERMINAL for c in known):continue
-            elif len(known)>=2 or (known and not lead_is_unconnected(known)):
-                continue
+            else:
+                cycle, reason = lead_repeat_decision(known, today)
+                if reason:
+                    reject(reason)
+                    continue
+                row['_retry_cycle'] = [day.isoformat() for day in cycle]
             if known:row['prior_calls']=known
         if callback:row['_callback_due']=callback['due_at']
         row['_carryover']=bool(prior and prior.get('closed_campaign') and prior.get('state')=='pending')
-        if prior and prior.get('calls'):
+        if phone_history is None and prior and prior.get('calls'):
             from outcomes import merge_calls, lead_has_connected
             row['prior_calls']=merge_calls(row.get('prior_calls',[]),prior.get('calls',[]))
             if lead_has_connected(row['prior_calls']):continue
@@ -88,8 +125,7 @@ def lead_unresolved_phones(except_run=None):
         states=load_states({state_key(r['source_ref']['row_id']) for j in jobs for r in j['recipients'] if r.get('source_ref',{}).get('row_id')})
         return {r['phone'] for j in jobs if j['runId']!=except_run for r in j['recipients']
                     if not (s:=states.get(state_key(r.get('source_ref',{}).get('row_id',''))) or {}) or
-                    (s.get('state') in ('submitted','uncertain') and s.get('run_id')!=except_run) or
-                    (s.get('state')=='complete' and not s.get('calls'))}
+                    (s.get('state') in ('submitted','uncertain') and s.get('run_id')!=except_run)}
 
 
 def validate_lead_job(job, history=None, unresolved=None):
@@ -116,7 +152,13 @@ def validate_lead_job(job, history=None, unresolved=None):
         if len(cs)!=len(merge_calls(r.get('prior_calls',[]),[])):
             raise ValueError('Lead history changed after selection; no campaign was submitted.')
         exception=(job.get('approved_extra_attempt_date')==dt.datetime.now(IST).date().isoformat() and r.get('approved_attempt_limit')==3)
-        if not approved_merch and len(cs)>=(3 if exception else 2):raise ValueError('Lead attempt limit reached; no campaign was submitted.')
+        if not approved_merch:
+            if exception:
+                if len(cs)>=3:raise ValueError('Lead attempt limit reached; no campaign was submitted.')
+            else:
+                cycle, reason = lead_repeat_decision(cs, dt.date.fromisoformat(today))
+                if reason or len(cycle) + job.get('totalAttempts', 1) > 2:
+                    raise ValueError(reason or 'Lead attempt limit reached; no campaign was submitted.')
 
 
 def plan(kind, today, moment=None):
@@ -135,7 +177,7 @@ def plan(kind, today, moment=None):
             if sid not in READ_ONLY_WORKBOOKS and not writer.can_edit(sid):
                 skipped.append({'source':source,'reason':'No Editor access'});continue
             run={'source':source,'calling_type':kind,'start_date':'0001-01-01',
-                 'end_date':(today-dt.timedelta(days=1)).isoformat(),'_allow_empty':True,'_skip_invalid':True}
+                 'end_date':(today if kind=='lead' else today-dt.timedelta(days=1)).isoformat(),'_allow_empty':True,'_skip_invalid':True}
             if kind=='payment' and config.get('payment_policy',{}).get('mode')=='full_sheet_daily':
                 run['_ignore_payment_dates']=True
             if merch_catchup and source=='swiggy':run['_merch_catchup_day']=MERCH_CATCHUP_DAY
@@ -161,7 +203,7 @@ def plan(kind, today, moment=None):
                    phone_history=known_lead_phone_history() if kind=='lead' else None,
                    blocked_phones=blocked,merch_catchup=merch_catchup)
     yesterday=(today-dt.timedelta(days=1)).isoformat()
-    fresh=[r for r in queue if r.get('sourceDate')==yesterday]
+    fresh=[r for r in queue if r.get('sourceDate') in (yesterday,today.isoformat())]
     merch=[r for r in queue if merch_catchup and is_merch_catchup(r, MERCH_CATCHUP_DAY)]
     callbacks=[r for r in queue if r.get('_callback_due')]
     if callbacks:queue=callbacks

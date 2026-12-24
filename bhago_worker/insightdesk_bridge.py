@@ -231,7 +231,7 @@ def source_sheet_names(names, source):
 def field_indices(headers, run):
     source, payment = run["source"], run["calling_type"] == "payment"
     phone_i = index(headers, {"phone", "phonenumber", "mobilenumber", "mobile", "deliverypartnerphonenumber", "riderphone", "ridermobilenumber"}, "mobile number")
-    name_i = index(headers, {"name", "rider", "ridername", "customername", "deliverypartnername"}, "name")
+    name_i = index(headers, {"name", "rider", "ridername", "customername", "deliverypartnername"}, "name", optional=True)
     value_i = index(headers, {"city", "cityarea"}, "city/area", optional=True)
     if value_i is None:
         value_i = index(headers, {"area"}, "city/area", optional=True)
@@ -312,7 +312,7 @@ def google_reader_workbook(spreadsheet_id, run):
             values = header_data.get("valueRanges", [{}])[0].get("values", [])
             headers = values[0] if values else []
             phone_i, name_i, value_i, date_i = field_indices(headers, run)
-            amount_i = amount_column(headers, required=run["source"] == "payment_reminder") if run["calling_type"] == "payment" else None
+            amount_i = amount_column(headers) if run["calling_type"] == "payment" else None
             vehicle_i = vehicle_column(headers) if run["calling_type"] == "payment" else None
             columns = sorted({i for i in (phone_i, name_i, value_i, vehicle_i, amount_i, date_i) if i is not None})
             row_id_i = next((i for i,h in enumerate(headers) if str(h)=='Bhago Row ID'), None)
@@ -358,7 +358,7 @@ def recipients_from_workbook(book, run):
         rows = sheet.iter_rows(values_only=True)
         headers = next(rows, ())
         phone_i, name_i, value_i, date_i = field_indices(headers, run)
-        amount_i = amount_column(headers, required=source == "payment_reminder") if payment else None
+        amount_i = amount_column(headers) if payment else None
         vehicle_i = vehicle_column(headers) if payment else None
         for row_number, row in enumerate(rows, 2):
             if row_number > 50000 or len(row) > 100:
@@ -377,7 +377,7 @@ def recipients_from_workbook(book, run):
                     if not full_merch and not dt.date.fromisoformat(run["start_date"]) <= day <= dt.date.fromisoformat(run["end_date"]):
                         continue
                 phone = mobile(row[phone_i])
-                person = str(row[name_i] or "").strip()
+                person = str((row[name_i] if name_i is not None else None) or "").strip() or "Customer"
                 if not person or re.search(r'[,"\r\n]', person) or person[0] in "=+@-":
                     raise ValueError("name needs CSV review")
                 sheet_city = {"bangalore":"Bangalore", "bengaluru":"Bangalore", "delhi":"Delhi"}.get(name.casefold(), "") if source == "zomato" else ""
@@ -406,6 +406,8 @@ def recipients_from_workbook(book, run):
                         raise ValueError("invalid vehicle number")
                     recipient["value2"] = vehicle
                     recipient["value3"] = amount_text(row[amount_i]) if amount_i is not None else ""
+                    if recipient["value3"] and Decimal(recipient["value3"]) <= 0:
+                        raise ValueError("outstanding amount must be positive when provided")
                     if date_i is not None and row[date_i]:
                         try:
                             recipient["sourceDate"] = lead_date(row[date_i]).isoformat()
@@ -415,6 +417,8 @@ def recipients_from_workbook(book, run):
                 seen[phone] += 1
             except (ValueError, IndexError) as exc:
                 errors.append(f"{name}, row {row_number}: {exc}")
+    if run.get("_rejections") is not None:
+        run["_rejections"].extend(errors)
     if errors and not run.get('_skip_invalid'):
         raise ValueError("Source needs correction before calling. " + "; ".join(errors[:5]))
     if not recipients and not run.get('_allow_empty'):

@@ -44,7 +44,7 @@ def lead_is_unconnected(calls):
     """Only explicit no-answer, busy or declined evidence may authorize a repeat."""
     if not calls or lead_has_connected(calls):return False
     statuses={'busy','no-answer','no_answer','unanswered','declined'}
-    reasons={'no answer','no_answer','unanswered','busy','declined','call declined','callee declined'}
+    reasons={'no answer','no_answer','unanswered','busy','declined','call declined','callee declined','dial_no_answer','dial_busy','user_declined'}
     return all(c.get('Status','').casefold() in statuses or
                (c.get('Status','').casefold()=='failed' and
                 str(c.get('End Reason','')).strip().casefold() in reasons) for c in calls)
