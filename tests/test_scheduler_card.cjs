@@ -4,7 +4,7 @@ const {JSDOM} = require('jsdom');
 const read = path => fs.readFileSync('frontend/' + path,'utf8');
 const {window:w} = new JSDOM(read('landing.html'),{runScripts:'outside-only',url:'https://example.test/'});
 const d = w.document;
-assert.equal(d.querySelectorAll('.module-card').length,6);
+assert.equal(d.querySelectorAll('.module-card').length,7);
 assert.equal(d.querySelectorAll('.module-card')[4].id,'cardWaScheduler');
 assert(!d.querySelector('#cardSakha'));
 assert(!/waSchedules|wa-scheduler.js/i.test(read('mis.html')));

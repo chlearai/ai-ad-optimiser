@@ -45,8 +45,9 @@ class SchedulerTests(unittest.TestCase):
     def test_seed_is_idempotent_and_uses_actual_triggers(self):
         with self.sessions() as db:
             mini_robos.seed_agents(db, self.scheduler)
-            self.assertEqual(db.query(RoboAgent).count(), 23)
-            self.assertEqual(db.query(RoboAgentVersion).count(), 22)
+            # This fixture omits Mantri, DSU and DSI. Support Transfer has no version.
+            self.assertEqual(db.query(RoboAgent).count(), 24)
+            self.assertEqual(db.query(RoboAgentVersion).count(), 23)
             self.assertEqual(db.query(RoboAgent).filter_by(slug="tlg-lead-routing").one().schedule,
                              {"kind": "interval", "minutes": 12})
             self.assertEqual(db.query(RoboAgent).filter_by(slug="mantri-mis-refresh").one().schedule["times"], ["06:30"])
@@ -64,6 +65,40 @@ class SchedulerTests(unittest.TestCase):
             self.assertIsNone(agent.job_ref)
             self.assertIsNone(agent.schedule)
             self.assertEqual(db.query(RoboAgentVersion).filter_by(agent_id=agent.id).count(), 0)
+
+    @patch.dict(os.environ, {"WEBCITY_REPORTER_HASH": "c"*64})
+    def test_webcity_visits_external_schedule_and_prompt(self):
+        with self.sessions() as db:
+            agents = db.query(RoboAgent).filter_by(slug="mantri-webcity-site-visits")
+            self.assertIsNone(agents.first())
+            mantri = models.Account(name="Mantri Developers", account_type=models.AccountType.META, external_id="visits-test")
+            db.add(mantri)
+            db.commit()
+            for _ in range(2):
+                mini_robos.seed_agents(db, self.scheduler)
+            agent = agents.one()
+            self.assertEqual(agent.name, "Mantri Webcity | WhatsApp Site Visits | 8 AM & 7 PM IST")
+            self.assertEqual(agent.account_id, mantri.id)
+            self.assertEqual(agent.runs_on, "whatsapp_cloud")
+            self.assertTrue(agent.live_sync)
+            self.assertEqual(db.query(RoboAgentKey).filter_by(agent_id=agent.id).count(), 1)
+            self.assertIsNone(agent.job_ref)
+            self.assertEqual(agent.schedule, {"kind": "times", "tz": "Asia/Kolkata", "times": ["08:00", "19:00"], "days": "daily"})
+            version = db.query(RoboAgentVersion).filter_by(agent_id=agent.id).one()
+            self.assertEqual(version.status, "published")
+            self.assertIn("Send at most once per group, IST publication date and scheduled slot", version.prompt)
+            self.assertIn("only sender", version.prompt)
+            for phrase in ("Mantri Sales & CHLEAR (Internal)", "Format 1", "Format 2", "no emojis", "reminder deadlines"):
+                self.assertIn(phrase, version.prompt)
+
+            agent.runs_on = "external_worker"
+            version.prompt = "Codex on the reporting device is the only sender."
+            db.commit()
+            mini_robos.seed_agents(db, self.scheduler)
+            mini_robos.seed_agents(db, self.scheduler)
+            self.assertEqual(agent.runs_on, "whatsapp_cloud")
+            self.assertIn("Railway", db.query(RoboAgentVersion).filter_by(agent_id=agent.id, version=2).one().prompt)
+            self.assertEqual(db.query(RoboAgentKey).filter_by(agent_id=agent.id).count(), 1)
 
     def test_webcity_whatsapp_mis_is_seeded_under_mantri_developers(self):
         with self.sessions() as db:
@@ -205,7 +240,7 @@ class SchedulerTests(unittest.TestCase):
             mini_robos.seed_agents(db, self.scheduler)
             mini_robos.seed_agents(db, self.scheduler)
             self.assertEqual(db.query(RoboAgent).filter(RoboAgent.slug.in_(removed)).count(), 0)
-            self.assertEqual(db.query(RoboAgentVersion).count(), 22)
+            self.assertEqual(db.query(RoboAgentVersion).count(), 23)
             for model in children:
                 self.assertEqual(db.query(model).filter(model.agent_id.in_([row.id for row in agent_ids])).count(), 0)
 

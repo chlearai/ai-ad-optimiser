@@ -33,6 +33,7 @@ PUBLIC_ROUTES = {
     ("POST", "/api/v1/tag/otp"): "Site-tag OTP",
     ("POST", "/api/v1/webhooks/crm"): "CRM stage callback using a workspace secret",
     ("POST", "/api/v1/webhooks/botcaller"): "BotCaller callback using a workspace secret",
+    ("POST", "/api/mini-robos/mantri-new-lead/poll"): "Dedicated Mantri sender key",
     ("POST", "/api/mini-robos/heartbeat"): "Auto Agents reporter key",
     ("GET", "/api/mini-robos/alerts/pending"): "Auto Agents sender key",
     ("POST", "/api/mini-robos/alerts/{id}/result"): "Auto Agents sender key",

@@ -555,6 +555,7 @@ class DsiBudgetEntry(Base):
     amount = Column(Float, nullable=False, default=0.0)
     invoice = Column(String, nullable=True, default="")
     section = Column(String, nullable=True, default="")  # "DSCE", "DSIT", etc.
+    platform = Column(String(10), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -565,6 +566,7 @@ class DsiBudgetEntry(Base):
             "amount": self.amount,
             "invoice": self.invoice or "",
             "section": self.section or "",
+            "platform": self.platform or "shared",
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }

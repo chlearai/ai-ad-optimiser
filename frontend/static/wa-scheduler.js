@@ -19,13 +19,13 @@ window.openWaSchedules = async function () {
     #waQueue aside{display:grid;gap:9px;justify-items:end}
     #waQueue section{max-width:100%;min-width:0}
     </style>
-    <header><div><h2>WhatsApp Scheduler</h2><small>One-time report deliveries · IST</small></div>
+    <header><div><h2>WhatsApp Scheduler</h2><small>InsightDesk · Scheduled report deliveries · IST</small></div>
     <button class="btn btn-secondary" data-close>Close</button></header>
     <nav><select aria-label="Filter by account"><option value="">All accounts</option></select>
     <button class="btn btn-secondary" data-refresh>Refresh</button></nav>
     <p role="status">Loading deliveries…</p><main></main>
-    <small>Only approved report sets from a connected sender PC can be scheduled. Files stay on that PC.
-    Sent counts show WhatsApp bridge acceptance, not read receipts.</small>`;
+    <small>Cloud deliveries run on Railway. Local deliveries require the paired sender PC.
+    Sent counts show WhatsApp bridge acceptance. Read receipts are separate.</small>`;
     document.body.append(box);
     box.onclose = () => box.remove();
     box.showModal();
@@ -45,7 +45,7 @@ window.openWaSchedules = async function () {
             const cancel = j.state==='scheduled' && !j.fixed && j.due*1000>Date.now();
             const warn = ['review','Check sender','expired'].includes(j.state);
             row.innerHTML = `<section><b>${escapeHtml(j.account)} · ${escapeHtml(j.group)}</b>
-             <small>${j.due?date(j.due)+' IST':'Awaiting a time'}${j.fixed?' · Managed on sender PC':''}</small>
+             <small>${j.due?date(j.due)+' IST':'Awaiting a time'}${j.cloud?' · Railway · Mon–Sat · Monday includes both weekend days':j.fixed?' · Managed on sender PC':' · Local sender'}</small>
              <details><summary>${j.sent} of ${j.files.length} attachments sent</summary>
              ${j.files.map(f=>'<small>'+escapeHtml(f)+'</small>').join('')}</details></section>
              <aside><strong class="${warn?'warn':''}">${escapeHtml(j.state)}</strong>

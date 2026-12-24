@@ -205,6 +205,12 @@ def init_db():
         Base.metadata.create_all(bind=engine, tables=[
             table for table in Base.metadata.sorted_tables if not table.name.startswith(("sakha_", "robo_"))
         ])
+        from sqlalchemy import inspect
+        with engine.begin() as connection:
+            columns = inspect(connection).get_columns("dsi_budget_entries")
+            if not any(column["name"] == "platform" for column in columns):
+                qualifier = "IF NOT EXISTS " if connection.dialect.name == "postgresql" else ""
+                connection.execute(text(f"ALTER TABLE dsi_budget_entries ADD COLUMN {qualifier}platform VARCHAR(10)"))
         logger.info(f"Database initialized ({active_db})")
         # Run safe additive migrations for Phase 1 single-client master
         try:

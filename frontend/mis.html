@@ -2062,6 +2062,7 @@
     // DSI REPORT RENDERING
     // ========================================================================
 
+    const DSI_REPORT_INCEPTION = '2026-12-24';
     let dsiT1Range = { preset: 'today', start: '', end: '' };
     let dsiT2Range = { preset: 'inception', start: '', end: '' };
     let dsiActiveTab = 't1t2';
@@ -2080,7 +2081,12 @@
             case 'last15': start.setDate(end.getDate() - 14); break;
             case 'last30': start.setDate(end.getDate() - 29); break;
             case 'thisMonth': start.setDate(1); break;
-            case 'inception': start = new Date('2025-11-28'); break;
+            case 'inception':
+                start = new Date(2026, 11, 24);
+                if (fmtDate(end) < DSI_REPORT_INCEPTION && fmtDate(today()) === DSI_REPORT_INCEPTION) {
+                    end.setDate(end.getDate() + 1);
+                }
+                break;
             case 'custom': return;
         }
         rangeObj.preset = preset;
@@ -2089,33 +2095,37 @@
     }
 
     async function renderDSIReport() {
-        if (!dsiT1Range.start) computeDSIDateRange('yesterday', dsiT1Range);
+        if (!dsiT1Range.start) {
+            const preset = fmtDate(today()) === DSI_REPORT_INCEPTION ? 'today' : 'yesterday';
+            computeDSIDateRange(preset, dsiT1Range);
+        }
         if (!dsiT2Range.start) computeDSIDateRange('inception', dsiT2Range);
         await loadDSIReport();
     }
 
     async function loadDSIReport() {
+        const tab = dsiActiveTab || 't1t2';
+        const account = selectedAccountId;
+        const active = () => dsiActiveTab === tab && selectedAccountId === account;
         try {
-            const tab = dsiActiveTab || 't1t2';
             if (tab === 't1t2') {
                 const params = `?t1_start=${dsiT1Range.start}&t1_end=${dsiT1Range.end}&t2_start=${dsiT2Range.start}&t2_end=${dsiT2Range.end}`;
                 const data = await api('GET', '/reports/dsi-performance' + params);
-                buildDSIReport(data);
-            } else if (tab === 't3') {
-                const params = `?start_date=${dsiT1Range.start}&end_date=${dsiT1Range.end}`;
-                const data = await api('GET', '/reports/dsi/lead-pivot' + params);
-                buildDSITable3(data);
+                if (active()) buildDSIReport(data);
+            } else if (tab === 'intelligence') {
+                await dsuIntelligence('DSI');
             } else if (tab === 't4') {
                 const data = await api('GET', '/reports/dsi/application-mis');
-                buildDSITable4(data);
+                if (active()) buildDSITable4(data);
             } else if (tab === 't5') {
                 const [budgetData, entries] = await Promise.all([
                     api('GET', '/reports/dsi/budget-mis'),
                     api('GET', '/reports/dsi/budget-entries'),
                 ]);
-                buildDSITable5(budgetData, entries);
+                if (active()) buildDSITable5(budgetData, entries);
             }
         } catch (e) {
+            if (!active()) return;
             toast(e.message, true);
             $('reportContent').innerHTML = '<div class="empty-state">Failed to load DSI report: ' + escapeHtml(e.message) + '</div>';
         }
@@ -2123,10 +2133,10 @@
 
     function dsiTabBar() {
         const tabs = [
-            { id: 't1t2', label: 'Table 1 & 2: Course Performance' },
-            { id: 't3', label: 'Table 3: Lead Pivot' },
-            { id: 't4', label: 'Table 4: Application MIS' },
-            { id: 't5', label: 'Table 5: Budget MIS' },
+            { id: 't1t2', label: 'Course Performance' },
+            { id: 't4', label: 'Application MIS' },
+            { id: 't5', label: 'Budget MIS' },
+            { id: 'intelligence', label: 'Lead Intelligence' },
         ];
         return `<div class="report-tabs">
             ${tabs.map(t => `<button class="btn ${dsiActiveTab===t.id?'btn-primary':'btn-secondary'}" onclick="dsiSwitchTab('${t.id}')">${t.label}</button>`).join('')}
@@ -2139,92 +2149,52 @@
         loadDSIReport();
     }
 
+    function dsiMoney(value) {
+        return value == null ? '—' : '₹' + Number(value).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+    }
+
+    function dsiMetaNotice(error) {
+        return error ? `<p role="status">${escapeHtml(error)} Combined spend and cost metrics are unavailable.</p>` : '';
+    }
+
+    function dsiMetricTable(title, rows, total, columns, sort = false) {
+        const sortedRows = sort ? [...rows].sort((first, second) => (second.spend ?? second.google_spend) - (first.spend ?? first.google_spend)) : rows;
+        const formatCount = value => Number(value ?? 0).toLocaleString('en-IN');
+        const cells = row => columns.map(([key, , money], index) => index === 0
+            ? `<td>${escapeHtml(row.course)}</td>`
+            : `<td class="text-right num">${money ? dsiMoney(row[key]) : formatCount(row[key])}</td>`).join('');
+        return `<div class="report-table-container"><table class="dsu-table">
+            <thead><tr><th colspan="${columns.length}" class="dsu-mis-row">${escapeHtml(title)}</th></tr>
+                <tr>${columns.map(([, label], index) => {
+                    const sorted = sort && index === columns.length - 1;
+                    return `<th class="${index ? 'text-right num' : ''}"${sorted ? ' aria-sort="descending"' : ''}>${label}${sorted ? ' ↓' : ''}</th>`;
+                }).join('')}</tr></thead>
+            <tbody>${sortedRows.map(row => `<tr>${cells(row)}</tr>`).join('')}
+                <tr class="dsu-total-row">${cells({ ...total, course: 'TOTAL' })}</tr>
+            </tbody></table></div>`;
+    }
+
+    const dsiSpendColumns = [['google_spend', 'GOOGLE SPEND', true], ['meta_spend', 'META SPEND', true], ['spend', 'TOTAL SPEND', true]];
+
     function buildDSIReport(data) {
-        const fmtMoney = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
-        const fmtNum = (n) => Number(n || 0).toLocaleString('en-IN');
-
-        // Format a YYYY-MM-DD date as "22nd June"
-        const fmtDayMonth = (dateStr) => {
-            if (!dateStr) return '';
-            const d = new Date(dateStr + 'T00:00:00');
-            if (isNaN(d)) return '';
-            return formatHeaderDate(d);
-        };
-
-        const renderDSITable = (title, rows, total, headerRows) => {
-            // Group by department for rowspan: blank department cells merge visually
-            const deptRuns = [];
-            for (let i = 0; i < rows.length; i++) {
-                if (i === 0 || rows[i].department !== rows[i - 1].department) {
-                    deptRuns.push({ start: i, count: 1, dept: rows[i].department });
-                } else {
-                    deptRuns[deptRuns.length - 1].count++;
-                }
-            }
-            const deptRowSpan = {};
-            deptRuns.forEach(run => { deptRowSpan[run.start] = run.count; });
-
-            // For DSCASC - UG, merge CPL and Spend cells at department level
-            const cplSpendRowSpan = {};
-            for (let i = 0; i < rows.length; i++) {
-                if (rows[i].department === 'DSCASC - UG') {
-                    if (i === 0 || rows[i - 1].department !== 'DSCASC - UG') {
-                        let count = 1;
-                        while (i + count < rows.length && rows[i + count].department === 'DSCASC - UG') count++;
-                        cplSpendRowSpan[i] = count;
-                    }
-                }
-            }
-
-            const body = rows.map((r, i) => {
-                const deptCell = deptRowSpan[i]
-                    ? `<td style="font-weight:600;vertical-align:middle;text-align:left" rowspan="${deptRowSpan[i]}">${escapeHtml(r.department || '')}</td>`
-                    : '';
-
-                let cplCell, spendCell;
-                if (r.department === 'DSCASC - UG') {
-                    if (cplSpendRowSpan[i]) {
-                        const deptCpl = r.dept_leads ? fmtMoney(r.dept_cpl) : '<em class="dash">—</em>';
-                        cplCell = `<td class="text-right" style="vertical-align:middle" rowspan="${cplSpendRowSpan[i]}">${deptCpl}</td>`;
-                        spendCell = `<td class="text-right" style="vertical-align:middle" rowspan="${cplSpendRowSpan[i]}">${fmtMoney(r.dept_spend)}</td>`;
-                    } else {
-                        cplCell = '';
-                        spendCell = '';
-                    }
-                } else {
-                    const cpl = r.leads ? fmtMoney(r.cpl) : '<em class="dash">—</em>';
-                    cplCell = `<td class="text-right num">${cpl}</td>`;
-                    spendCell = `<td class="text-right num">${fmtMoney(r.spend)}</td>`;
-                }
-
-                return `<tr>${deptCell}<td>${escapeHtml(r.course)}</td><td class="text-right num">${fmtNum(r.leads || 0)}</td>${cplCell}${spendCell}</tr>`;
-            }).join('');
-            const totalCpl = total.leads ? fmtMoney(total.cpl) : '<em class="dash">—</em>';
-            return `
-                <div class="report-container" style="margin-bottom:0">
-                    <div class="report-table-container">
-<table class="dsu-table">
-                        <thead>${headerRows}
-                            <tr><th>Department</th><th>Course</th><th class="text-right num">Lead</th><th class="text-right num">CPL</th><th class="text-right num">Spend</th></tr>
-                        </thead>
-                        <tbody>${body}
-                            <tr class="dsu-total-row"><td colspan="2">TOTAL</td><td class="text-right num">${fmtNum(total.leads)}</td><td class="text-right num">${totalCpl}</td><td class="text-right num">${fmtMoney(total.spend)}</td></tr>
-                        </tbody>
-                    </table>
-                
-</div>
-            `;
-        };
-
+        const columns = [
+            ['course', 'COURSE'], ['meta_leads', 'META LEADS'], ['google_leads', 'GOOGLE LEADS'],
+            ['leads', 'TOTAL LEADS'], ['cpl', 'CPL', true], ...dsiSpendColumns,
+        ];
         const d = data.daily;
         const c = data.cumulative;
+        const reportDate = value => formatHeaderDate(new Date(value + 'T00:00:00'));
+        const dailyDates = data.t1_start === data.t1_end ? reportDate(data.t1_end)
+            : `${reportDate(data.t1_start)} — ${reportDate(data.t1_end)}`;
+        const cumulativeDates = data.t2_start > data.t2_end ? `Starts ${reportDate(data.t2_start)}`
+            : `${reportDate(data.t2_start)} — ${reportDate(data.t2_end)}`;
 
         const dsiT1DateSelector = () => {
             const label = t1RangeLabel(dsiT1Range);
             const custom = dsiT1Range.preset === 'custom';
             return `
-                <div style="display:flex;align-items:center;justify-content:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.5rem;">
-                    <span>Table 1:</span>
+                <div style="display:flex;align-items:center;gap:.3rem;flex-wrap:wrap;">
+                    <span>Daily Performance</span>
                     <label class="dsu-mode-row" style="margin:0 0.35rem">
                         <input type="radio" name="dsiT1Mode" value="yesterday" ${dsiT1Range.preset==='yesterday'?'checked':''} onchange="dsiT1Preset('yesterday')">
                         <span>Yesterday</span>
@@ -2249,159 +2219,39 @@
             `;
         };
 
-        const t1Header = `
-            <tr><th colspan="5" class="dsu-mis-row">MIS — ${dsiT1Range.preset === 'custom' ? `${fmtDayMonth(dsiT1Range.start)} — ${fmtDayMonth(dsiT1Range.end)}` : fmtDayMonth(dsiT1Range.end)}</th></tr>
-        `;
-        const t2Header = `
-            <tr><th colspan="5" class="dsu-mis-row">MIS — ${fmtDayMonth(dsiT2Range.start)} — ${fmtDayMonth(dsiT2Range.end)}</th></tr>
-        `;
-
         $('reportContent').innerHTML = `
             ${dsiTabBar()}
-            <div class="card" style="margin-bottom:0">
-                ${dsiT1DateSelector()}
-            </div>
-            <div class="report-tables-flex" style="gap:16px;margin-top:16px">
-                <div class="report-container" style="padding:0;box-shadow:none">
-                    ${renderDSITable(d.title, d.rows, d.total, t1Header)}
+            <section class="card dsu-performance-card" aria-label="DSI Course Performance Report">
+                <div class="card-header"><div class="report-title">DSI Course Performance Report</div></div>
+                <div class="dsu-course-tables">
+                    <div class="report-container dsu-course-panel">
+                        <div class="report-controls-row">${dsiT1DateSelector()}</div>
+                        ${dsiMetricTable(dailyDates, d.rows, d.total, columns, true)}
+                    </div>
+                    <div class="report-container dsu-course-panel">
+                        <div class="report-controls-row">
+                            <span>Cumulative Performance</span>
+                            <span class="dsu-range-label">${escapeHtml(cumulativeDates)}</span>
+                        </div>
+                        ${dsiMetricTable(cumulativeDates, c.rows, c.total, columns, true)}
+                    </div>
                 </div>
-                <div class="report-container" style="padding:0;box-shadow:none">
-                    ${renderDSITable(c.title, c.rows, c.total, t2Header)}
-                </div>
-            </div>
-            <div class="card" style="margin-top:16px; padding:12px; border:1px solid var(--color-accent); background:var(--color-accent-light); border-radius:var(--radius-md); font-size:12px; color:var(--color-accent-text); font-weight:500; text-align:center;">
-                <strong>Tax Disclaimer:</strong> ${data.gst_note || 'Spend values before 19-Jun-2026 are without GST. From 19-Jun-2026 onwards, platform cost is multiplied by 1.18.'} Mixed GST: Base till 18-Jun-2026 · 18% GST from 19-Jun-2026.
-            </div>
-            ${data.spend_fetch_error ? `
-            <div class="card" style="margin-top:12px; padding:12px; border:1px solid #d93025; background:#fce8e6; border-radius:var(--radius-md); font-size:12px; color:#d93025; font-weight:500; text-align:center;">
-                <strong>Google Ads spend fetch failed:</strong> ${escapeHtml(data.spend_fetch_error)} — spend shown may be zero or incomplete. Check Integrations credentials.
-            </div>` : ''}
-        `;
-    }
-
-    function buildDSITable3(data) {
-        const fmtNum = (n) => Number(n || 0).toLocaleString('en-IN');
-        const stages = data.stages || [];
-        const rows = data.rows || [];
-        const colTotals = data.column_totals || {};
-        const grandTotal = data.grand_total || 0;
-
-        const headerCells = stages.map(s => `<th class="text-right">${escapeHtml(s)}</th>`).join('');
-        const totalCells = stages.map(s => `<td class="text-right num">${colTotals[s] || 0}</td>`).join('');
-
-        const bodyRows = rows.map(r => {
-            const cells = stages.map(s => {
-                const v = r[s] || 0;
-                return `<td class="text-right num">${fmtNum(v)}</td>`;
-            }).join('');
-            const rowSum = stages.reduce((sum, s) => sum + (r[s] || 0), 0);
-            return `<tr><td>${escapeHtml(r.course)}</td>${cells}<td class="text-right num">${fmtNum(rowSum)}</td></tr>`;
-        }).join('');
-
-        $('reportContent').innerHTML = `
-            ${dsiTabBar()}
-            <div class="card">
-                <div class="card-header">
-                    <div class="report-title">Table 3: Lead Attribution Pivot (Course Ã— Student Stage)</div>
-                </div>
-                <div style="overflow-x:auto;">
-                <div class="report-table-container">
-<table class="dsu-table">
-                    <thead>
-                        <tr><th>Course</th>${stages.map(() => '<th class="text-right"></th>').join('')}<th class="text-right">Total</th></tr>
-                    </thead>
-                    <tbody>
-                        ${bodyRows}
-                        <tr class="dsu-total-row"><td>TOTAL</td>${totalCells}<td class="text-right num">${grandTotal}</td></tr>
-                    </tbody>
-                </table>
-                
-</div>
-            </div>
+                ${dsiMetaNotice(d.meta_error || c.meta_error)}
+                <p>${escapeHtml(data.gst_note)}</p>
+            </section>
         `;
     }
 
     function buildDSITable4(data) {
-        const fmtMoney = (n) => '₹' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
-        const fmtNum = (n) => Number(n || 0).toLocaleString('en-IN');
-
-        const rows = data.rows || [];
-        const gt = data.grand_total || {};
-
-        // Compute department rowspan for merged cells like Table 1/2
-        const deptRuns = [];
-        for (let i = 0; i < rows.length; i++) {
-            if (i === 0 || rows[i].department !== rows[i - 1].department) {
-                deptRuns.push({ start: i, count: 1, dept: rows[i].department });
-            } else {
-                deptRuns[deptRuns.length - 1].count++;
-            }
-        }
-        const deptRowSpan = {};
-        deptRuns.forEach(run => { deptRowSpan[run.start] = run.count; });
-
-        // For DSCASC - UG, merge CPA and Spend columns at department level
-        const cpaSpendRowSpan = {};
-        for (let i = 0; i < rows.length; i++) {
-            if (rows[i].department === 'DSCASC - UG') {
-                if (i === 0 || rows[i - 1].department !== 'DSCASC - UG') {
-                    let count = 1;
-                    while (i + count < rows.length && rows[i + count].department === 'DSCASC - UG') count++;
-                    cpaSpendRowSpan[i] = count;
-                }
-            }
-        }
-        const body = rows.map((r, i) => {
-            const submitted = fmtNum(r.submitted || 0);
-            const target = fmtNum(r.target || 0);
-            const deptCell = deptRowSpan[i]
-                ? `<td style="font-weight:600;vertical-align:middle;text-align:left" rowspan="${deptRowSpan[i]}">${escapeHtml(r.department || '')}</td>`
-                : '';
-
-            let cpaCell, spendCell;
-            if (r.department === 'DSCASC - UG') {
-                if (cpaSpendRowSpan[i]) {
-                    const deptCpa = r.dept_submitted ? fmtMoney(r.dept_cpa) : '<em class="dash">—</em>';
-                    const deptSpend = fmtMoney(r.dept_spend || 0);
-                    cpaCell = `<td class="text-right" style="vertical-align:middle" rowspan="${cpaSpendRowSpan[i]}">${deptCpa}</td>`;
-                    spendCell = `<td class="text-right" style="vertical-align:middle" rowspan="${cpaSpendRowSpan[i]}">${deptSpend}</td>`;
-                } else {
-                    cpaCell = '';
-                    spendCell = '';
-                }
-            } else {
-                const cpa = r.submitted ? fmtMoney(r.cpa) : '<em class="dash">—</em>';
-                const spend = fmtMoney(r.spend || 0);
-                cpaCell = `<td class="text-right num">${cpa}</td>`;
-                spendCell = `<td class="text-right num">${spend}</td>`;
-            }
-
-            return `<tr>${deptCell}<td>${escapeHtml(r.course)}</td><td class="text-right num">${submitted}</td>${cpaCell}${spendCell}<td class="text-right num">${target}</td></tr>`;
-        }).join('');
-
-        const gtCpa = gt.submitted ? fmtMoney(gt.cpa) : '<em class="dash">—</em>';
-        const gtSubmitted = fmtNum(gt.submitted || 0);
-
-        $('reportContent').innerHTML = `
-            ${dsiTabBar()}
-            <div class="card" style="padding:0.75rem">
-                <div class="card-header" style="margin-bottom:0.5rem">
-                    <div class="report-title" style="font-size:0.9rem">Table 4: Application Submitted and CPA by Department</div>
-                </div>
-                <div class="dsi-table4-wrap">
-                <div class="report-table-container">
-<table class="dsu-table">
-                    <thead><tr><th>Department</th><th>Course</th><th class="text-right num" style="white-space:nowrap">Apps</th><th class="text-right num">CPA</th><th class="text-right num">Spend</th><th class="text-right num">Target</th></tr></thead>
-                    <tbody>
-                        ${body}
-                        <tr class="dsu-grand-row"><td colspan="2">${gt.course}</td><td class="text-right num">${gtSubmitted}</td><td class="text-right num">${gtCpa}</td><td class="text-right num">${fmtMoney(gt.spend)}</td><td class="text-right num">${fmtNum(gt.target || 0)}</td></tr>
-                    </tbody>
-                </table>
-                
-</div>
-            </div>
-
-        `;
+        const columns = [
+            ['course', 'COURSE'], ['submitted', 'SUBMITTED APPLS.'], ['google_submitted', 'GOOGLE APPLS.'],
+            ['meta_submitted', 'META APPLS.'], ['cpa', 'CPA', true], ...dsiSpendColumns,
+        ];
+        $('reportContent').innerHTML = `${dsiTabBar()}<div class="card dsu-performance-card">
+            <div class="card-header"><div class="report-title">DSI Application MIS</div></div>
+            ${dsiMetricTable('Application MIS', data.rows, data.grand_total, columns)}
+            ${dsiMetaNotice(data.meta_error)}
+        </div>`;
     }
 
     function buildDSITable5(data, entries = []) {
@@ -2431,42 +2281,22 @@
         const deptRowSpan = {};
         deptRuns.forEach(run => { deptRowSpan[run.start] = run.count; });
 
-        // For DSCASC - UG, merge Budget / Spend / Remaining cells at department level
-        const budgetMergeRowSpan = {};
-        for (let i = 0; i < rows.length; i++) {
-            if (rows[i].department === 'DSCASC - UG') {
-                if (i === 0 || rows[i - 1].department !== 'DSCASC - UG') {
-                    let count = 1;
-                    while (i + count < rows.length && rows[i + count].department === 'DSCASC - UG') count++;
-                    budgetMergeRowSpan[i] = count;
-                }
-            }
-        }
-
+        const platformNames = { shared: 'Shared', google: 'Google', meta: 'Meta' };
+        const platformColumns = data.budget_platforms || [];
+        const budgetCell = (value, span, extraClass = '') =>
+            `<td rowspan="${span}" class="text-right num ${extraClass}">${dsiMoney(value)}</td>`;
         const body = rows.map((r, i) => {
             const statusClass = r.status === 'Live' ? 'status-live' : (r.status === 'Paused' ? 'status-paused' : '');
-            const deptCell = deptRowSpan[i]
-                ? `<td style="font-weight:600;vertical-align:middle;text-align:left" rowspan="${deptRowSpan[i]}">${escapeHtml(r.department || '')}</td>`
+            const span = deptRowSpan[i];
+            const deptCell = span
+                ? `<td style="font-weight:600;vertical-align:middle;text-align:left" rowspan="${span}">${escapeHtml(r.department || '')}</td>`
                 : '';
-
-            let budgetCell, spendCell, remainingCell;
-            if (r.department === 'DSCASC - UG') {
-                if (budgetMergeRowSpan[i]) {
-                    budgetCell = `<td class="text-right" style="vertical-align:middle" rowspan="${budgetMergeRowSpan[i]}">${fmtMoney(r.dept_budget)}</td>`;
-                    spendCell = `<td class="text-right" style="vertical-align:middle" rowspan="${budgetMergeRowSpan[i]}">${fmtMoney(r.dept_spend)}</td>`;
-                    remainingCell = `<td class="text-right ${negClass(r.dept_remaining)}" style="vertical-align:middle" rowspan="${budgetMergeRowSpan[i]}">${fmtMoney(r.dept_remaining)}</td>`;
-                } else {
-                    budgetCell = '';
-                    spendCell = '';
-                    remainingCell = '';
-                }
-            } else {
-                budgetCell = `<td class="text-right num">${fmtMoney(r.budget)}</td>`;
-                spendCell = `<td class="text-right num">${fmtMoney(r.spend)}</td>`;
-                remainingCell = `<td class="text-right ${negClass(r.remaining)} num">${fmtMoney(r.remaining)}</td>`;
-            }
-
-            return `<tr>${deptCell}<td>${escapeHtml(r.course)}</td><td class="text-center ${statusClass}">${escapeHtml(r.status)}</td>${budgetCell}${spendCell}${remainingCell}</tr>`;
+            return `<tr>${deptCell}<td>${escapeHtml(r.course)}</td>
+                <td class="text-center ${statusClass}">${escapeHtml(r.status)}</td>
+                ${span ? budgetCell(r.budget, span) : ''}
+                ${dsiSpendColumns.map(([key]) => budgetCell(r[key], 1)).join('')}
+                ${span ? budgetCell(r.remaining, span, negClass(r.remaining)) : ''}
+                ${span ? platformColumns.map(platform => budgetCell(r[platform + '_remaining'], span)).join('') : ''}</tr>`;
         }).join('');
 
         // Budget entries table
@@ -2482,6 +2312,7 @@
                 <td class="text-right num">${fmtMoney(e.amount)}</td>
                 <td>${escapeHtml(e.invoice || '-')}</td>
                 <td>${escapeHtml(e.section || '-')}</td>
+                <td>${platformNames[e.platform] || platformNames.shared}</td>
                 <td class="text-center">
                     <button class="action-btn" title="Edit" onclick="dsiEditBudgetEntry(${e.id})">&#9998;</button>
                      <button class="action-btn" title="Delete" onclick="dsiDeleteBudgetEntry(${e.id})" style="color:var(--color-danger)">&#10005;</button>
@@ -2493,9 +2324,9 @@
 
         $('reportContent').innerHTML = `
             ${dsiTabBar()}
-            <div class="card" style="padding:0.75rem">
+            <div class="card dsu-performance-card">
                 <div class="card-header" style="flex-wrap:wrap;margin-bottom:0.5rem">
-                    <div class="report-title" style="font-size:0.9rem">Table 5: Budget MIS by Department</div>
+                    <div class="report-title" >DSI Budget MIS</div>
                 </div>
 
                 <!-- Budget Received Entry Form -->
@@ -2524,6 +2355,12 @@
                                 <option value="DSCASC - Masters" ${editingEntry && editingEntry.section === 'DSCASC - Masters' ? 'selected' : ''}>DSCASC - Masters</option>
                             </select>
                         </div>
+                        <div class="form-group dsu-budget-form">
+                            <label for="dsiBudgetPlatform">Platform</label>
+                            <select id="dsiBudgetPlatform">
+                                ${Object.entries(platformNames).map(([value, label]) => `<option value="${value}" ${editingEntry?.platform === value ? 'selected' : ''}>${label}</option>`).join('')}
+                            </select>
+                        </div>
                         <div class="form-group dsu-budget-form" style="flex:0;min-width:auto;display:flex;gap:0.5rem;">
                             <button class="btn btn-primary" onclick="${saveFn}">${dsiEditingBudgetId ? 'Update' : 'Save'}</button>
                             ${dsiEditingBudgetId ? `<button class="btn btn-secondary" onclick="dsiCancelBudgetEdit()">Cancel</button>` : ''}
@@ -2535,23 +2372,24 @@
                 <div class="dsi-table4-wrap" style="margin-bottom:0.75rem">
                 <div class="report-table-container">
 <table class="dsu-table">
-                    <thead><tr><th>Department</th><th>Course</th><th class="text-center">Status</th><th class="text-right num">Budget</th><th class="text-right num">Spend</th><th class="text-right num">Remaining</th></tr></thead>
+                    <thead><tr><th>Department</th><th>Course</th><th class="text-center">Status</th><th class="text-right num">Budget</th>${dsiSpendColumns.map(([, label]) => `<th class="text-right num">${label}</th>`).join('')}<th class="text-right num">Remaining</th>${platformColumns.map(platform => `<th class="text-right num">${platformNames[platform]} Remaining</th>`).join('')}</tr></thead>
                     <tbody>
                         ${body}
-                        <tr class="dsu-grand-row"><td colspan="2">${gt.course}</td><td></td><td class="text-right num">${fmtMoney(gt.budget)}</td><td class="text-right num">${fmtMoney(gt.spend)}</td><td class="text-right ${negClass(gt.remaining)} num">${fmtMoney(gt.remaining)}</td></tr>
+                        <tr class="dsu-grand-row"><td colspan="2">${gt.course}</td><td></td><td class="text-right num">${fmtMoney(gt.budget)}</td>${dsiSpendColumns.map(([key]) => budgetCell(gt[key], 1)).join('')}${budgetCell(gt.remaining, 1, negClass(gt.remaining))}${platformColumns.map(() => budgetCell(null, 1)).join('')}</tr>
                     </tbody>
                 </table>
                 
 </div>
 
+                ${dsiMetaNotice(data.meta_error)}
                 <!-- Budget Entries List -->
                 <div style="overflow-x:auto;">
                 <div class="report-table-container">
 <table class="dsu-table">
-                    <thead><tr><th>Date</th><th class="text-right num">Amount</th><th>Invoice #</th><th>Section</th><th class="text-center">Actions</th></tr></thead>
+                    <thead><tr><th>Date</th><th class="text-right num">Amount</th><th>Invoice #</th><th>Section</th><th>Platform</th><th class="text-center">Actions</th></tr></thead>
                     <tbody>
-                        ${entryRows || '<tr><td colspan="5" style="text-align:center;padding:0.75rem;color:var(--text-muted)">No budget entries yet.</td></tr>'}
-                        <tr class="dsu-grand-row"><td>TOTAL RECEIVED</td><td class="text-right num">${fmtMoney(totalReceived)}</td><td colspan="3"></td></tr>
+                        ${entryRows || '<tr><td colspan="6" style="text-align:center;padding:0.75rem;color:var(--text-muted)">No budget entries yet.</td></tr>'}
+                        <tr class="dsu-grand-row"><td>TOTAL RECEIVED</td><td class="text-right num">${fmtMoney(totalReceived)}</td><td colspan="4"></td></tr>
                     </tbody>
                 </table>
                 
@@ -2568,6 +2406,7 @@
         $('dsiBudgetAmount').value = '';
         $('dsiBudgetInvoice').value = '';
         $('dsiBudgetSection').value = 'DSCE';
+        $('dsiBudgetPlatform').value = 'shared';
         loadDSIReport();
     }
 
@@ -2590,6 +2429,7 @@
                 amount: parseFloat($('dsiBudgetAmount').value) || 0,
                 invoice: $('dsiBudgetInvoice').value,
                 section: $('dsiBudgetSection').value,
+                platform: $('dsiBudgetPlatform').value,
             };
             if (!payload.date) { toast('Date is required', true); return; }
             await api('POST', '/reports/dsi/budget-entries', payload);
@@ -2610,6 +2450,7 @@
                 amount: parseFloat($('dsiBudgetAmount').value) || 0,
                 invoice: $('dsiBudgetInvoice').value,
                 section: $('dsiBudgetSection').value,
+                platform: $('dsiBudgetPlatform').value,
             };
             if (!payload.date) { toast('Date is required', true); return; }
             await api('PUT', '/reports/dsi/budget-entries/' + dsiEditingBudgetId, payload);
@@ -3535,6 +3376,106 @@
         }
     }
 
+    async function renderManualWebcityFollowUp(accountId, work, funnel) {
+        const path = `/mantri-webcity/${accountId}/manual-follow-up`;
+        try {
+            const data = await api('GET', path);
+            if (!work.isConnected || selectedAccountId !== accountId) return;
+            if (!data.snapshot) await renderWebcityFollowUp(accountId, work, funnel);
+            if (!work.isConnected || selectedAccountId !== accountId) return;
+            const label = {
+                all: 'New CRM leads', escalate: 'Escalate to sales lead', reconcile: 'Reconcile pending task',
+                missing: 'No matched initial task', not_due: 'Initial task not due', reviewed: 'Initial task reviewed',
+            };
+            const format = new Intl.DateTimeFormat('en-IN', {
+                dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata',
+            });
+            const intake = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Kolkata', year:'numeric', month:'2-digit', day:'2-digit'});
+            if (data.snapshot) {
+                const {rows, checked_at} = data.snapshot;
+                const days = [...new Set(rows.map(row => intake.format(new Date(row.created))))].sort();
+                work.innerHTML = `<p><strong>Manual Sakhaa snapshot</strong> · Checked ${escapeHtml(format.format(new Date(checked_at)))} IST.
+                    Initial call task target is 4 hours. Escalation uses the saved task due time.</p>
+                    <label>Lead intake (IST) <select>${['', ...days].map(day =>
+                        `<option value="${escapeHtml(day)}">${escapeHtml(day || days.join(' to '))}</option>`).join('')}</select></label>
+                    <dl class="nurture-status" style="margin-top:12px"></dl>
+                    <p data-lead-preview aria-live="polite">Focus or hover over a queue to preview its leads.</p>
+                    <div data-lead-detail></div>`;
+                const dates = work.querySelector('select');
+                const cards = work.querySelector('dl');
+                const preview = work.querySelector('[data-lead-preview]');
+                const detail = work.querySelector('[data-lead-detail]');
+                const filtered = () => rows.filter(row => !dates.value || intake.format(new Date(row.created)) === dates.value);
+                const group = key => filtered().filter(row => key === 'all' || row.category === key);
+                const show = key => {
+                    const leads = group(key);
+                    detail.innerHTML = `<h3 tabindex="-1">${label[key]} (${leads.length})</h3>
+                        <button type="button" class="btn btn-secondary">Download these rows · Excel</button>
+                        <div tabindex="0" role="region" aria-label="${label[key]}" style="overflow:auto"><table>
+                        <thead><tr>${['Lead','Owner','Source','Created (IST)','Saved due (IST)','Queue','CRM evidence and action'].map(name =>
+                            `<th scope="col">${name}</th>`).join('')}</tr></thead>
+                        <tbody>${leads.map(row => `<tr><th scope="row">${escapeHtml(row.lead)}</th>${
+                            [row.owner,row.source,format.format(new Date(row.created)),row.due ? format.format(new Date(row.due)) : 'Unavailable',label[row.category],row.evidence]
+                                .map(value => `<td>${escapeHtml(value)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+                    detail.querySelector('h3').focus();
+                    detail.querySelector('button').onclick = event => {
+                        if (selectedAccountId !== accountId || !work.isConnected) return;
+                        const query = new URLSearchParams({group:key, checked_at});
+                        if (dates.value) query.set('day', dates.value);
+                        downloadWebcityWorkbook(event.currentTarget, `${path}/export?${query}`,
+                            `Mantri_Webcity_Follow_Up_${key}.xlsx`);
+                    };
+                };
+                const render = () => {
+                    const total = filtered().length;
+                    detail.replaceChildren();
+                    preview.textContent = 'Focus or hover over a queue to preview its leads.';
+                    cards.innerHTML = Object.entries(label).map(([key, name]) => {
+                        const size = group(key).length;
+                        return `<div><dt>${name}</dt><dd><button class="btn btn-secondary" type="button" data-group="${key}"
+                            aria-label="${name}: ${size} of ${total} leads">${size} / ${total} · ${total ? Math.round(100 * size / total) : 0}%</button></dd></div>`;
+                    }).join('');
+                    cards.querySelectorAll('button').forEach(button => {
+                        const key = button.dataset.group;
+                        const peek = () => {
+                            const leads = group(key);
+                            preview.textContent = `${label[key]} · ${leads.slice(0, 4).map(row => row.lead).join(', ') || 'No matching leads'}${leads.length > 4 ? ` + ${leads.length - 4} more` : ''}`;
+                        };
+                        button.onpointerenter = peek;
+                        button.onfocus = peek;
+                        button.onclick = () => show(key);
+                    });
+                    funnel.textContent = `${total} new CRM leads in this intake. Staff-attempt and later funnel counts are unavailable for this snapshot without complete stage and activity evidence.`;
+                };
+                dates.onchange = render;
+                render();
+            }
+            if (!data.can_import) return;
+            const form = document.createElement('form');
+            form.innerHTML = '<label>Manual follow-up snapshot <input type="file" accept=".json,application/json" required></label> <button type="submit" class="btn btn-secondary">Load follow-up snapshot</button><p role="status"></p>';
+            work.append(form);
+            form.onsubmit = async event => {
+                event.preventDefault();
+                const button = form.querySelector('button');
+                button.disabled = true;
+                try {
+                    const file = form.querySelector('input').files[0];
+                    if (!file || file.size > 1_000_000) throw new Error('Select a JSON snapshot under 1 MB.');
+                    const body = JSON.parse(await file.text());
+                    if (!work.isConnected || selectedAccountId !== accountId) return;
+                    await api('PUT', path, body);
+                    await renderManualWebcityFollowUp(accountId, work, funnel);
+                } catch (error) {
+                    form.querySelector('[role="status"]').textContent = error.message;
+                } finally {
+                    button.disabled = false;
+                }
+            };
+        } catch {
+            if (work.isConnected && selectedAccountId === accountId) work.textContent = 'The manual follow-up report could not load.';
+        }
+    }
+
     async function renderWebcityFollowUp(accountId, work, funnel) {
         try {
             const report = await api('GET', `/mantri-webcity/${accountId}/follow-up`);
@@ -3661,7 +3602,7 @@
             });
             await Promise.all([
                 renderWebcityNurtureExceptions(accountId, host.querySelector('#webcityNurtureExceptions')),
-                renderWebcityFollowUp(accountId, host.querySelector('#webcityFollowUp'), host.querySelector('#webcityFollowUpFunnel')),
+                renderManualWebcityFollowUp(accountId, host.querySelector('#webcityFollowUp'), host.querySelector('#webcityFollowUpFunnel')),
             ]);
         } catch {
             if (!host.isConnected || selectedAccountId !== accountId) return;
@@ -5005,7 +4946,7 @@
         }
     })();
     </script>
-<script src="/static/dsu-intelligence.js?v=6"></script>
+<script src="/static/dsu-intelligence.js?v=7"></script>
 <script src="/static/tlg-calling-analysis.js"></script>
 </body>
 </html>

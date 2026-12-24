@@ -146,6 +146,7 @@ def sync(sheets, leads, today, insights):
     if tuple(rows.get(0, [])) != HEADERS:
         raise ValueError("Unexpected LEADS META headers")
     stored = {}
+    last_lead = 0
     for index, row in rows.items():
         if index == 0:
             continue
@@ -154,6 +155,7 @@ def sync(sheets, leads, today, insights):
             if key in stored or not row[0]:
                 raise ValueError("Duplicate or undated submission in LEADS META")
             stored[key] = row
+            last_lead = max(last_lead, index)
         elif row[0]:
             raise ValueError("Legacy lead without a submission ID needs reconciliation")
     for key in leads.keys() & stored.keys():
@@ -164,12 +166,15 @@ def sync(sheets, leads, today, insights):
     if recent - leads.keys():
         raise ValueError("Meta coverage incomplete for recent Webcity submissions")
     missing = sorted((leads[key] for key in leads.keys() - stored.keys()), key=lambda row: (row[0], row[-1]))
-    last = max(rows) + 1
+    last = last_lead + 1
     totals = [i + 2 for i, row in enumerate(daily) if row and row[0] == "TOTAL"]
     if len(totals) != 1 or not daily or daily[0] != ["Day", "Leads", "CPL", "Amount spent"]:
         raise ValueError("Unexpected Day Wise layout")
     updates = build_updates(insights, today, totals[0], daily[1:totals[0] - 2])
     if missing:
+        for index in range(last, last + len(missing)):
+            if any(str(cell).strip() for cell in rows.get(index, [])):
+                raise ValueError("New leads would overwrite existing LEADS META data")
         if last + len(missing) > size:
             updates.insert(0, {"appendDimension": {"sheetId": LEAD_TAB, "dimension": "ROWS", "length": last + len(missing) - size}})
         updates.append({"updateCells": {

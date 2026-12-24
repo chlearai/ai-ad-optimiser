@@ -24,36 +24,37 @@ from datetime import date, datetime
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 
-def _intelligence_access(response: Response, db=Depends(get_db), user=Depends(get_current_user_required)):
+def _intelligence_access(brand: Literal["dsu", "dsi"], response: Response, db=Depends(get_db), user=Depends(get_current_user_required)):
     from backend.db.models import UserAccountAssignment
+    account_id = {"dsu": 1, "dsi": 2}[brand]
     response.headers["Cache-Control"] = "private, no-store"
     if user.role not in ("admin", "superadmin"):
         if not user.access_insightdesk or not db.query(UserAccountAssignment).filter_by(
-                account_id=1, user_id=user.id).first():
-            raise HTTPException(403, "DSU InsightDesk access required")
-    account = db.query(Account).filter_by(id=1).first()
-    if not account or account.name.strip().upper() != "DSU":
-        raise HTTPException(404, "DSU account unavailable")
+                account_id=account_id, user_id=user.id).first():
+            raise HTTPException(403, f"{brand.upper()} InsightDesk access required")
+    account = db.query(Account).filter_by(id=account_id).first()
+    if not account or account.name.strip().lower() != brand:
+        raise HTTPException(404, f"{brand.upper()} account unavailable")
     return account
 
 
-@router.get("/dsu/intelligence")
+@router.get("/{brand}/intelligence")
 def dsu_intelligence(start: date, end: date, account=Depends(_intelligence_access), db=Depends(get_db)):
-    from backend.services.dsu_intelligence import report, IST
-    if not DSU_SEASON_START <= start.isoformat() <= end.isoformat() <= datetime.now(IST).date().isoformat():
-        raise HTTPException(400, "Choose a valid range within the current DSU season.")
-    return report(db, start.isoformat(), end.isoformat())
+    from backend.services.dsu_intelligence import report, IST, intelligence_inception
+    if not intelligence_inception(account.id) <= start.isoformat() <= end.isoformat() <= datetime.now(IST).date().isoformat():
+        raise HTTPException(400, "Choose a valid range within the current reporting cycle.")
+    return report(db, start.isoformat(), end.isoformat(), account.id)
 
 
 class DsuAuditBatch(BaseModel):
     ids: list[str]
 
 
-@router.post("/dsu/intelligence/history")
+@router.post("/{brand}/intelligence/history")
 def dsu_history(batch: DsuAuditBatch, account=Depends(_intelligence_access), db=Depends(get_db)):
     from backend.services.dsu_intelligence import audit
     if not 1 <= len(batch.ids) <= 6 or any(len(pid) > 80 for pid in batch.ids):
-        raise HTTPException(400, "Select up to six DSU leads.")
+        raise HTTPException(400, "Select up to six leads.")
     return audit(db, account, batch.ids)
 
 
@@ -61,20 +62,20 @@ class DsuContactBatch(DsuAuditBatch):
     reason: str
 
 
-@router.post("/dsu/intelligence/contacts")
+@router.post("/{brand}/intelligence/contacts")
 def dsu_contacts(batch: DsuContactBatch, account=Depends(_intelligence_access), db=Depends(get_db)):
     from backend.services.dsu_intelligence import audit
     if not 1 <= len(batch.ids) <= 6 or any(len(pid) > 80 for pid in batch.ids) or len(batch.reason) > 1610:
-        raise HTTPException(400, "Invalid DSU contact selection.")
+        raise HTTPException(400, "Invalid contact selection.")
     return audit(db, account, batch.ids, contact_reason=batch.reason)
 
-@router.post("/dsu/intelligence/excel")
+@router.post("/{brand}/intelligence/excel")
 def dsu_excel(rows: list[dict], layout: str = 'detailed', account=Depends(_intelligence_access), db=Depends(get_db)):
     from backend.services.dsu_lead_excel import export
     return Response(export(db, account, rows, layout),
                     media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Cache-Control": "private, no-store",
-                             "Content-Disposition": 'attachment; filename="DSU_Leads.xlsx"'})
+                             "Content-Disposition": f'attachment; filename="{account.name.strip().upper()}_Leads.xlsx"'})
 
 
 # Inception and GST transition dates for DSU

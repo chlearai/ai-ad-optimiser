@@ -15,6 +15,15 @@ AGENT = ROOT + "/agents/managed"
 
 
 class MiniRobosApiTests(unittest.TestCase):
+    def test_mantri_sender_scope(self):
+        path = ROOT + "/mantri-new-lead/poll"
+        key = "fixture-only"
+        with patch.dict(os.environ, {"MANTRI_SNAPSHOT_HASH": sha256(key.encode()).hexdigest()}):
+            for headers in ({}, {"X-Mantri-Sender": "wrong"}, {"X-Robo-Sender-Key": key}):
+                self.assertEqual(self.client.post(path, headers=headers).status_code, 401)
+            result = self.client.post(path, headers={"X-Mantri-Sender": key})
+            self.assertEqual(result.json(), {"state": "paused"})
+
     @classmethod
     def setUpClass(cls):
         temp = tempfile.TemporaryDirectory(dir=Path.cwd())

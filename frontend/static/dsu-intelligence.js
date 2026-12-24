@@ -187,7 +187,11 @@ function dsuCharts(rows) {
     });
 }
 
-async function dsuIntelligence() {
+async function dsuIntelligence(brand = 'DSU') {
+    const isDsi = brand === 'DSI';
+    const inception = isDsi ? DSI_REPORT_INCEPTION : DSU_REPORT_INCEPTION;
+    const endpoint = '/reports/' + brand.toLowerCase() + '/intelligence';
+    const computeRange = isDsi ? computeDSIDateRange : computeDSUDateRange;
     const h = escapeHtml, root = $('reportContent'), account = selectedAccountId;
     const money = n => n == null ? '—' : '₹' + Math.round(n).toLocaleString('en-IN');
     const pct = (a,b) => b ? (a*100/b).toFixed(1).replace(/\.0$/,'')+'%' : '—';
@@ -205,7 +209,7 @@ async function dsuIntelligence() {
     const table = (head,rows) => `<div class="li-scroll"><table><thead><tr>${head.split('|').map(v=>`<th>${v}</th>`).join('')}</tr></thead>
         <tbody>${rows.map(row=>`<tr>${row.map(v=>`<td>${v}</td>`).join('')}</tr>`).join('')}</tbody></table>
         ${rows.length?'':'<p>No matching records.</p>'}</div>`;
-    root.innerHTML = dsuTabBar() + `<section id="dsuLi">
+    root.innerHTML = (isDsi ? dsiTabBar() : dsuTabBar()) + `<section id="dsuLi">
       <style>
       #dsuLi{font-size:13px;line-height:1.5;color:var(--color-text-primary);min-width:0}
       #dsuLi header,#dsuLi .li-controls{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin:14px 0}
@@ -271,14 +275,14 @@ async function dsuIntelligence() {
         <p id="liContactStatus" role="status"></p><div id="liPeople"></div>
         <footer><button class="btn" id="liRetry" hidden>Retry</button><button class="btn btn-primary" id="liDownload" disabled>Download CSV</button></footer>
       </dialog>
-      <header><div><h2>Lead Intelligence</h2><p>DSU · Paid leads by creation date · Current outcomes · IST</p></div>
+      <header><div><h2>Lead Intelligence</h2><p>${brand} · Paid leads by creation date · Current outcomes · IST</p></div>
       <div class="li-actions"><button class="btn btn-secondary" id="liRefresh">Refresh report</button>
       <button id="liClear" class="btn btn-primary">Clear All Filters</button></div></header>
       <div id="liTip" role="tooltip" hidden></div>
       <div class="li-controls">
         <select id="liRange" aria-label="Period"><option value="inception">Season through yesterday</option><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="last7">Last 7 days</option><option value="last30">Last 30 days</option><option value="custom">Custom dates</option></select>
-        <input type="date" id="liStart" aria-label="From" min="${DSU_REPORT_INCEPTION}"> to
-        <input type="date" id="liEnd" aria-label="Through" min="${DSU_REPORT_INCEPTION}">
+        <input type="date" id="liStart" aria-label="From" min="${inception}"> to
+        <input type="date" id="liEnd" aria-label="Through" min="${inception}">
         <button class="btn" id="liApply">Apply dates</button>
       </div><div id="liStatus" role="status"></div><div id="liFilters" class="li-controls"></div><div id="liBody"></div></section>`;
     const view=$('dsuLi'), body=$('liBody'), filters=$('liFilters'), status=$('liStatus');
@@ -286,9 +290,9 @@ async function dsuIntelligence() {
     const dimensions={program:'programs',source:'sources',campaign:'campaigns',agent:'feedback authors'};
     function preset() {
         const range={};
-        computeDSUDateRange($('liRange').value,range);
+        computeRange($('liRange').value,range);
         if(range.start) {
-            $('liStart').value=range.start < DSU_REPORT_INCEPTION ? DSU_REPORT_INCEPTION : range.start;
+            $('liStart').value=range.start < inception ? inception : range.start;
             $('liEnd').value=range.end;
         }
     }
@@ -338,7 +342,7 @@ async function dsuIntelligence() {
         for(let i=0;i<leads.length;i+=6){
             progress.textContent=`Checking LSQ contacts · ${i} of ${leads.length}`;
             try{
-                const batch=await api('POST','/reports/dsu/intelligence/contacts',{
+                const batch=await api('POST',endpoint+'/contacts',{
                     reason,ids:leads.slice(i,i+6).map(r=>r.id)
                 });
                 if(!active())return;
@@ -367,7 +371,7 @@ async function dsuIntelligence() {
             const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
             const link=document.createElement('a');
             link.href=url;
-            link.download='DSU-'+title.replace(/[^a-z0-9]+/gi,'-').slice(0,70)+'.csv';
+            link.download=brand+'-'+title.replace(/[^a-z0-9]+/gi,'-').slice(0,70)+'.csv';
             dialog.appendChild(link);
             link.click();
             link.remove();
@@ -469,12 +473,12 @@ async function dsuIntelligence() {
         const label=button.textContent;
         button.disabled=true;button.textContent='Preparing Excel…';
         try{
-            const res=await fetch(API+'/reports/dsu/intelligence/excel?layout='+encodeURIComponent(layout),{method:'POST',
+            const res=await fetch(API+endpoint+'/excel?layout='+encodeURIComponent(layout),{method:'POST',
                 headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(records)});
             if(!res.ok)throw Error((await res.json().catch(()=>({}))).detail||'Excel download failed. Please retry.');
             const link=document.createElement('a');
             link.href=URL.createObjectURL(await res.blob());
-            link.download='DSU_'+slug+'_'+day+'.xlsx';link.click();
+            link.download=brand+'_'+slug+'_'+day+'.xlsx';link.click();
             setTimeout(()=>URL.revokeObjectURL(link.href),30000);
         }catch(e){toast(e.message,true)}
         finally{button.textContent=label;button.disabled=false}
@@ -663,13 +667,13 @@ async function dsuIntelligence() {
     async function refresh(){
         const gen=++generation;
         data=null;graph='all';loading=true;selection.clear();$('liTip').hidden=true;
-        const active=()=>view.isConnected&&gen===generation&&selectedAccountId===account&&dsuActiveTab==='intelligence';
+        const active=()=>view.isConnected&&gen===generation&&selectedAccountId===account&&(isDsi ? dsiActiveTab : dsuActiveTab)==='intelligence';
         const start=$('liStart').value,end=$('liEnd').value;
         status.textContent='Loading paid leads and spend…';
         body.innerHTML=filters.innerHTML='';
         mode='all';
         try{
-            const report=await api('GET','/reports/dsu/intelligence?start='+start+'&end='+end);
+            const report=await api('GET',endpoint+'?start='+start+'&end='+end);
             if(!active())return;
             data={...report,start,end};
             filters.innerHTML=Object.entries(dimensions).map(([k,v])=>`<select aria-label="${v}" id="li_${k}"></select>`).join('');
@@ -680,7 +684,7 @@ async function dsuIntelligence() {
             for(let i=0;i<queue.length;i+=6){
                 status.textContent=`Checking LSQ activity · ${i} of ${queue.length} processed`;
                 let batch=[];
-                try{batch=await api('POST','/reports/dsu/intelligence/history',{ids:queue.slice(i,i+6).map(r=>r.id)})}catch{}
+                try{batch=await api('POST',endpoint+'/history',{ids:queue.slice(i,i+6).map(r=>r.id)})}catch{}
                 if(!active())return;
                 for(const item of batch){
                     const row=byId.get(item.id);

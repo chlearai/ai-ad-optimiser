@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from backend.db.database import SessionLocal
 from backend.db.mini_robos_models import RoboAgent, RoboAlert, RoboAgentKey, RoboAgentVersion, RoboAudit, RoboIncident, RoboRun, utcnow
 from backend.db.models import Account
-from backend.services import dsi_report_robo, dsu_report_robo
+from backend.services import dsi_report_robo, dsu_report_robo, mantri_new_lead
 
 
 logger = logging.getLogger("AdOptima")
@@ -45,11 +45,22 @@ PREVIOUS_SEED_NAMES = {
     "bhago-i-ride-calls": "Bhago I-Ride-Calls",
     "saburi-ply-mis": "Saburi Ply MIS (WhatsApp)",
 }
+WEBCITY_VISITS = "mantri-webcity-site-visits"
 REPORT_PROMPTS = {
+    WEBCITY_VISITS: """Railway's whatsapp-reports service is the only sender for Mantri Webcity | WhatsApp Site Visits. It runs daily in Asia/Kolkata without a laptop. Publish one plain-text MANTRI WEBCITY | DAILY REPORT with no emojis to Mantri Sales & CHLEAR (Internal) only. Include the publication date and slot.
+8 AM IST (Format 1) - Reconcile yesterday's full day and show today's scheduled visits. Mention any change in total since the evening report.
+7 PM IST (Format 2) - Show today's visits through 7 PM and tomorrow's scheduled visits.
+Use the authenticated Sakhaa Webcity feed. Deduplicate visitors by person and actual arrival date. Show site visits done, walk-ins, revisits, customer names and scheduled names with IST times. Count a returning visitor as a revisit. Exclude imports for other dates, tests, cancelled or superseded appointments and no-shows. Use confirmed appointment times, never reminder deadlines. Omit contact details and sales notes.
+Send at most once per group, IST publication date and scheduled slot. Check the connected account, destination, history and persistent claim before sending. Withhold the report on verification failure. Never retry an ambiguous send. Record results in Auto Agents. Keep the local schedule disabled.""",
+    mantri_new_lead.SLUG: mantri_new_lead.PROMPT,
     dsi_report_robo.SLUG: dsi_report_robo.PROMPT,
     dsu_report_robo.SLUG: dsu_report_robo.PROMPT,
 }
 SEEDS = (
+    (WEBCITY_VISITS, "Mantri Webcity | WhatsApp Site Visits | 8 AM & 7 PM IST", "whatsapp_report", "whatsapp_cloud", "Mantri Developers", None,
+     "Railway whatsapp-reports is the sole sender. Daily at 08:00 and 19:00 IST. No desktop trigger."),
+    (mantri_new_lead.SLUG, "Mantri New lead agent", "lead_routing", "windows_task", "Mantri Developers", None,
+     mantri_new_lead.RULE),
     (dsu_report_robo.SLUG, "DSU Reports", "reporting", "on_demand", "DSU", None,
      "Generate Course Performance, Applications, Budget, and Monthly Summary in one workbook."),
     (dsi_report_robo.SLUG, "DSI Reports", "reporting", "on_demand", "DSI", None,
@@ -58,6 +69,8 @@ SEEDS = (
      "Send the Saburi Ply MIS to WhatsApp at 09:15, 13:15 and 17:15 IST."),
     ("saburi-fb-insta", "Saburi FB and Insta Robo", "data_sync", "external_worker", "Saburi Plywood", None,
      "Track Facebook and Instagram lead processing for Saburi Plywood."),
+    ("webcity-meta-spend", "Webcity Meta spend", "data_sync", "ops_app_job", "Mantri Developers", "webcity_meta_spend",
+     "Verify yesterday's Meta spend in INR. Fill only the matching Inputs C and verify the existing PPC MIS G link."),
     ("mantri-mis-refresh", "Mantri MIS refresh", "data_sync", "ops_app_job", "Mantri Developers", "daily_mantri_mis_refresh",
      "Refresh the Serenity project’s daily Meta and Google MIS snapshots through yesterday."),
     ("mantri-webcity-daily-wa-mis", "Webcity Daily WA MIS", "whatsapp_report", "whatsapp_cloud", "Mantri Developers", None,
@@ -161,7 +174,10 @@ def seed_agents(db, scheduler):
         if not agent:
             source_url = None
             rules = [description]
-            if is_eduinfra:
+            if slug == WEBCITY_VISITS:
+                source_url = "https://crm.sakhaa.ai/app/activities"
+                schedule = {"kind": "times", "tz": "Asia/Kolkata", "times": ["08:00", "19:00"], "days": "daily"}
+            elif is_eduinfra:
                 source_url = "https://samvaad.sakhaa.ai/dashboard"
                 if slug == "eduinfra-inbound":
                     rules.append("Handles incoming calls; script not yet recorded")
@@ -187,6 +203,24 @@ def seed_agents(db, scheduler):
                 agent.account_id = account
             if ref:
                 agent.schedule = schedule
+        if slug == WEBCITY_VISITS:
+            digest = os.getenv("WEBCITY_REPORTER_HASH", "").strip()
+            if re.fullmatch(r"[a-f0-9]{64}", digest):
+                if not db.query(RoboAgentKey).filter_by(key_hash=digest).first():
+                    db.add(RoboAgentKey(agent_id=agent.id, key_hash=digest))
+                if agent.runs_on == "external_worker":
+                    latest = db.query(RoboAgentVersion).filter_by(agent_id=agent.id).order_by(
+                        RoboAgentVersion.version.desc()).first()
+                    if latest and latest.version == 1 and latest.author == "system" and "Codex on the reporting device" in latest.prompt:
+                        db.add(RoboAgentVersion(agent_id=agent.id, version=2, prompt=REPORT_PROMPTS[slug],
+                            rules=[description], status="published", author="system", published_at=utcnow()))
+                if agent.runs_on == "external_worker" or not agent.owner:
+                    agent.runs_on = "whatsapp_cloud"
+                    agent.live_sync = True
+                    agent.owner = "Railway / whatsapp-reports"
+                    agent.expects_output = True
+        if slug == mantri_new_lead.SLUG:
+            mantri_new_lead.install(db, agent)
         if agent.paused and ref in jobs:
             scheduler.pause_job(ref)
     db.commit()

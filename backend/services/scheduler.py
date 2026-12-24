@@ -26,6 +26,26 @@ def start_scheduler():
     if _scheduler and _scheduler.running:
         return
     _scheduler = BackgroundScheduler()
+    from backend.services.wa_recurring import tick as wa_tick
+    def dsu_daily():
+        from backend.dsu_cloud.service import tick
+        tick()
+    _scheduler.add_job(dsu_daily, 'cron', minute='0,10,20,30,40,50', timezone='Asia/Kolkata',
+                       id='dsu_cloud_reports', next_run_time=datetime.now(timezone.utc)+timedelta(seconds=30),
+                       max_instances=1, coalesce=True, misfire_grace_time=300)
+    _scheduler.add_job(wa_tick, 'interval', minutes=1, id='wa_recurring',
+                       next_run_time=datetime.now(timezone.utc), max_instances=1, coalesce=True)
+    from backend.services.webcity_verify import verify, test_private
+    if datetime.now(timezone.utc).date() == date(2026, 12, 20):
+        _scheduler.add_job(test_private, 'date', run_date=datetime.now(timezone.utc)+timedelta(seconds=35),
+                           id='webcity_wa_test', replace_existing=True, misfire_grace_time=300)
+    _scheduler.add_job(verify, 'cron', year=2026, month=12, day=21, hour=6, minute=15,
+                       timezone='Asia/Kolkata', id='verify_webcity_20261220',
+                       replace_existing=True, max_instances=1, misfire_grace_time=3600)
+    from backend.services.webcity_spend import run as webcity_spend
+    _scheduler.add_job(webcity_spend, 'cron', hour=6, minute=0, timezone='Asia/Kolkata',
+                       id='webcity_meta_spend', replace_existing=True, max_instances=1,
+                       coalesce=True, misfire_grace_time=3600)
     # Recalculate schedules every minute
     _scheduler.add_job(_reschedule_all, 'interval', minutes=1, id='schedule_refresher', replace_existing=True)
     # Auto-refresh live account metrics every 10 minutes
@@ -78,6 +98,9 @@ def start_scheduler():
             mini_robos.seed_agents(db, _scheduler)
     except Exception:
         logger.warning("Mini Robos agent seeding failed")
+    from backend.services.mantri_new_lead import scan
+    _scheduler.add_job(scan, "interval", seconds=15, id="mantri_lead_sheet_scan",
+                       coalesce=True, max_instances=1, replace_existing=True)
     mini_robos.start_event_worker()
     _scheduler.add_listener(mini_robos.listen, EVENT_JOB_SUBMITTED | EVENT_JOB_EXECUTED | EVENT_JOB_ERROR | EVENT_JOB_MISSED)
     _scheduler.add_job(mini_robos.watchdog, "interval", minutes=5, id="mini_robos_watchdog", max_instances=1, coalesce=True)

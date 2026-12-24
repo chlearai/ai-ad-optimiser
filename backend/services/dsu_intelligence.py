@@ -39,17 +39,32 @@ def clean(value):
     return " ".join(text.split())[:800]
 
 
-def paid(row):
+def intelligence_inception(account_id):
+    if account_id == 2:
+        from backend.services.dsi_data import DSI_INCEPTION
+        return DSI_INCEPTION
+    return dsu.DSU_SEASON_START
+
+
+def paid(row, account_id=1):
     sources = {(v or "").strip().upper() for v in (row.source, row.student_source)}
     tag = shared_paid_source(row.source, row.student_source)
     if sources & dsu.EXCLUDED_SOURCES or not row.prospect_id:
         return None
-    if not tag and not any(s.startswith(("GGL-", "GGL_")) or s in {"GGL", "GOOGLE", "GOOGLE ADS"} for s in sources):
+    if account_id == 2:
+        from backend.services.dsi_data import dsi_lead_platform, APPLICATION_SUBMITTED_STATUSES
+        platform = dsi_lead_platform({"source": row.source, "student_source": row.student_source})
+        if not platform:
+            return None
+    else:
+        APPLICATION_SUBMITTED_STATUSES = dsu.APPLICATION_SUBMITTED_STATUSES
+        platform = "meta" if tag == "CHL-META" else "google"
+    if account_id != 2 and not tag and not any(s.startswith(("GGL-", "GGL_")) or s in {"GGL", "GOOGLE", "GOOGLE ADS"} for s in sources):
         return None
-    course = _report_lead_course(row, False, include_meta=True)
+    course = _report_lead_course(row, account_id == 2, include_meta=True)
     if course is None:
         return None
-    if course in ("Direct Traffic", "GGL-DSAT"):
+    if account_id != 2 and course in ("Direct Traffic", "GGL-DSAT"):
         course = "B.Tech"
     try:
         raw = json.loads(row.raw_json or "{}") or {}
@@ -58,35 +73,42 @@ def paid(row):
     created = instant(raw.get("CreatedOn"))
     status = clean(row.application_status)
     return dict(id=row.prospect_id, program=course or "Unmapped",
-                source="Meta" if tag == "CHL-META" else "Google",
+                source=platform.title(),
                 campaign=row.source_campaign or "Unassigned",
                 date=row.created_on, created=created.isoformat() if created else None,
                 stage=clean(raw.get("ProspectStage") or row.student_stage),
-                application=status, submitted=status.lower() in dsu.APPLICATION_SUBMITTED_STATUSES)
+                application=status, submitted=status.lower() in APPLICATION_SUBMITTED_STATUSES)
 
 
-def report(db, start, end):
+def report(db, start, end, account_id=1):
     rows = db.query(LeadSquaredLead).filter(
-        LeadSquaredLead.account_id == 1, LeadSquaredLead.created_on.between(start, end)
+        LeadSquaredLead.account_id == account_id, LeadSquaredLead.created_on.between(start, end)
     ).order_by(LeadSquaredLead.synced_at.desc()).all()
     leads = {}
     for row in rows:
-        item = paid(row)
+        item = paid(row, account_id)
         if item:
             leads.setdefault(item["id"], item)
     spend = {"Google": None, "Meta": None}
-    try:
-        spend["Google"] = dsu._fetch_dsu_season_spend_by_course(start, end)
-    except dsu.DsuSeasonSpendUnavailable:
-        pass
-    try:
-        meta, _, error = dsu._dsu_meta_by_course(start, end)
-        if not error:
-            spend["Meta"] = dict(meta)
-    except Exception:
-        pass  # Unavailable must stay distinct from zero.
+    if account_id == 2:
+        from backend.services import dsi_data
+        spend["Google"] = dict(dsi_data._dsi_google_by_course(start, end))
+        meta, _, error = dsi_data._dsi_meta_by_course(start, end)
+        targets = dsi_data.DSI_T4_TARGETS
+    else:
+        try:
+            spend["Google"] = dsu._fetch_dsu_season_spend_by_course(start, end)
+        except dsu.DsuSeasonSpendUnavailable:
+            pass
+        try:
+            meta, _, error = dsu._dsu_meta_by_course(start, end)
+        except Exception:
+            meta, error = {}, "Meta unavailable"
+        targets = {c["key"]: c["target"] for c in dsu.CAMPUS4_COURSES + dsu.CAMPUS3_COURSES}
+    if not error:
+        spend["Meta"] = dict(meta)
     return dict(leads=sorted(leads.values(), key=lambda x: x["created"] or x["date"], reverse=True),
-                spend=spend, targets={c["key"]: c["target"] for c in dsu.CAMPUS4_COURSES + dsu.CAMPUS3_COURSES},
+                spend=spend, targets=targets,
                 asOf=datetime.now(IST).isoformat())
 
 
@@ -179,7 +201,7 @@ def contact_fields(lead):
                 email=value("EmailAddress"))
 
 
-def history(credentials, pid, *, include_contact=False):
+def history(credentials, pid, *, include_contact=False, submitted_statuses=dsu.APPLICATION_SUBMITTED_STATUSES):
     key, secret, base = credentials
     result = dict(id=pid, complete=False, events=[], profile=False)
     if not (key and secret and base and urlparse(base).scheme == "https"
@@ -205,7 +227,7 @@ def history(credentials, pid, *, include_contact=False):
                     result["submittedDate"] = submitted.isoformat() if submitted else clean(submitted_at)
                 if lead.get("mx_Application_Status"):
                     status = clean(lead["mx_Application_Status"])
-                    result.update(application=status, submitted=status.lower() in dsu.APPLICATION_SUBMITTED_STATUSES)
+                    result.update(application=status, submitted=status.lower() in submitted_statuses)
         except (requests.RequestException, ValueError, TypeError, KeyError, IndexError, AttributeError):
             pass
         seen = set()
@@ -278,11 +300,14 @@ def _review_contact(credentials, pid, reason):
 
 def audit(db, account, ids, *, contact_reason=None):
     rows = db.query(LeadSquaredLead).filter(
-        LeadSquaredLead.account_id == 1, LeadSquaredLead.prospect_id.in_(ids),
-        LeadSquaredLead.created_on >= dsu.DSU_SEASON_START).all()
-    allowed = {r.prospect_id for r in rows if paid(r)}
+        LeadSquaredLead.account_id == account.id, LeadSquaredLead.prospect_id.in_(ids),
+        LeadSquaredLead.created_on >= intelligence_inception(account.id)).all()
+    allowed = {r.prospect_id for r in rows if paid(r, account.id)}
     credentials = _get_lsq_credentials(account)
     with ThreadPoolExecutor(max_workers=3) as pool:
         if contact_reason is not None:
             return list(pool.map(lambda pid: _review_contact(credentials, pid, contact_reason), sorted(allowed)))
+        if account.id == 2:
+            from backend.services.dsi_data import APPLICATION_SUBMITTED_STATUSES
+            return list(pool.map(lambda pid: history(credentials, pid, submitted_statuses=APPLICATION_SUBMITTED_STATUSES), sorted(allowed)))
         return list(pool.map(lambda pid: history(credentials, pid), sorted(allowed)))

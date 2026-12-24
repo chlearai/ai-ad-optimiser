@@ -21,7 +21,7 @@ def _db_connect():
 
 DSI_ACCOUNT_ID = 2
 DSI_CUSTOMER_ID = "1917462211"
-DSI_INCEPTION = "2026-01-08"
+DSI_INCEPTION = "2026-12-24"
 DSI_GST_TRANSITION = "2026-06-19"
 DSI_NEW_ACCOUNT_START = "2026-04-01"  # new Google Ads account goes live
 GST_MULTIPLIER = 1.18
@@ -572,7 +572,7 @@ def _fetch_dsi_lsq_leads(start_date: str, end_date: str) -> List[Dict[str, Any]]
             logger.warning("DSI LSQ mirror empty, falling back to direct API")
             return _fetch_dsi_lsq_leads_guarded(start_date, end_date)
 
-        leads = get_lead_details(db, DSI_ACCOUNT_ID, start_date, end_date)
+        leads = get_lead_details(db, DSI_ACCOUNT_ID, start_date, end_date, include_meta=True)
         # Enrich with department for callers that expect it
         for lead in leads:
             lead["department"] = _get_dsi_dept(lead["course"])
@@ -719,7 +719,7 @@ def _fetch_dsi_lsq_leads_direct(start_date: str, end_date: str) -> List[Dict[str
             tag = shared_paid_source(source, student_source)
             if tag:
                 created_day = _parse_lsq_date(created)
-            if not (start_date <= created_day <= end_date) or tag == "CHL-META":
+            if not (start_date <= created_day <= end_date):
                 continue
 
             latest_source = (props.get("mx_Latest_Source") or "")
@@ -775,7 +775,7 @@ def _fetch_dsi_lsq_leads_direct(start_date: str, end_date: str) -> List[Dict[str
             break
         page += 1
 
-    logger.info(f"DSI LSQ direct fetch complete: {len(all_leads)} GGL/Programmatic leads for {start_date} to {end_date}")
+    logger.info(f"DSI LSQ direct fetch complete: {len(all_leads)} paid leads for {start_date} to {end_date}")
     return all_leads
 
 
@@ -791,137 +791,91 @@ def _dept_sort_key(course):
     return (DEPT_ORDER.get(dept_key, 99), course)
 
 
-def fetch_dsi_daily_range(start_date: str, end_date: str) -> List[Dict[str, Any]]:
-    """Fetch DSI course performance for a date range (Table 1).
-    All campaigns (enabled, paused, or otherwise) are included in spend.
-    Returns list of {department, course, leads, cpl, spend} sorted by dept order.
-    Only rows with spend > 0 or leads > 0 are included."""
-    spend_data = _fetch_dsi_google_ads_spend_safe(start_date, end_date, live_only=False)
-    leads = _fetch_dsi_lsq_leads(start_date, end_date)
+def dsi_lead_platform(lead):
+    from backend.services.lsq_mirror import shared_paid_source
 
-    leads_by_course = defaultdict(int)
-    for lead in leads:
-        normalized = _rollup_to_dept(lead["course"])
-        leads_by_course[normalized] += 1
+    source = (lead.get("source") or "").strip().upper()
+    student_source = (lead.get("student_source") or "").strip().upper()
+    tag = shared_paid_source(source, student_source)
+    if tag == "CHL-META":
+        return "meta"
+    if tag == "CHL-GGL" or any(
+        value in {"GOOGLE", "GOOGLE ADS", "GGL"} or value.startswith(("GGL-", "GGL_"))
+        for value in (source, student_source)
+    ):
+        return "google"
+    return None
 
-    # Temporary business override (07-Aug-2026): add 2 leads to MBA sourced from
-    # campaigns CHLEAR_DSCASC_PG_MCA_Search_Brand_Generic_20260805 and
-    # CHLEAR_DSCASC_PG_MBA_Search_Brand_Generic_20260805.
-    # TODO: Remove once LeadSquared source-campaign mapping is aligned.
-    if start_date <= "2026-08-07" <= end_date:
-        override_count = 2
-        mba_label = "MBA"
-        leads_by_course[mba_label] = leads_by_course.get(mba_label, 0) + override_count
 
-    normalized_spend = {}
-    for course, spend in spend_data.items():
-        normalized = _rollup_to_dept(course)
-        normalized_spend[normalized] = normalized_spend.get(normalized, 0) + spend
+def _dsi_meta_by_course(start_date, end_date):
+    from backend.services.dsu_meta import fetch
 
-    all_courses = set(normalized_spend.keys()) | set(leads_by_course.keys())
+    rows, statuses, error = fetch(max(start_date, DSI_INCEPTION), end_date, brand="DSI")
+    spend = defaultdict(float)
+    for day, course, amount in rows:
+        spend[course] += _apply_gst(amount, day)
+    return spend, statuses, error
+
+
+def _dsi_google_by_course(start_date, end_date, *, include_legacy=True):
+    spend = defaultdict(float)
+    live_start = max(start_date, DSI_NEW_ACCOUNT_START)
+    if live_start <= end_date:
+        for course, amount in _fetch_dsi_google_ads_spend_safe(live_start, end_date).items():
+            spend[_rollup_to_dept(course)] += amount
+    if include_legacy and start_date <= end_date and start_date < DSI_NEW_ACCOUNT_START:
+        for course, amount in _fetch_dsi_legacy_spend(start_date, end_date).items():
+            spend[_rollup_to_dept(course)] += amount
+    return spend
+
+
+def _platform_spend(google, meta):
+    return {"google_spend": google, "meta_spend": meta,
+            "spend": None if meta is None else google + meta}
+
+
+def dsi_report_total(rows, count_keys=(), *, meta_error=None):
+    total = {key: sum(row[key] for row in rows) for key in count_keys}
+    total.update({
+        key: None if meta_error and key != "google_spend" else sum(row[key] for row in rows)
+        for key in ("google_spend", "meta_spend", "spend")
+    })
+    return total
+
+
+def _dsi_performance(start_date, end_date, *, daily=False):
+    if start_date > end_date:
+        return [], None
+    google = _dsi_google_by_course(start_date, end_date, include_legacy=not daily)
+    meta, _, meta_error = _dsi_meta_by_course(start_date, end_date)
+    counts = defaultdict(lambda: {"leads": 0, "google_leads": 0, "meta_leads": 0})
+    for lead in _fetch_dsi_lsq_leads(start_date, end_date):
+        row = counts[_rollup_to_dept(lead["course"]) or "Unmapped"]
+        row["leads"] += 1
+        platform = dsi_lead_platform(lead)
+        if platform:
+            row[f"{platform}_leads"] += 1
+
+    # Preserve the existing historical daily MBA correction.
+    if daily and start_date <= "2026-08-07" <= end_date:
+        counts["MBA"]["leads"] += 2
+        counts["MBA"]["google_leads"] += 2
+
     rows = []
-    for course in all_courses:
-        spend = round(normalized_spend.get(course, 0))
-        leads_count = leads_by_course.get(course, 0)
-        cpl = round(spend / leads_count) if leads_count else None
-        dept = _get_dsi_dept(course)
-        if spend > 0 or leads_count > 0:
-            rows.append({
-                "department": dept,
-                "course": course,
-                "leads": leads_count,
-                "cpl": cpl,
-                "spend": spend,
-            })
-
-    rows.sort(key=lambda r: _dept_sort_key(r["course"]))
-    _annotate_dept_cpl_spend(rows)
-    return rows
+    for course in sorted(google.keys() | meta.keys() | counts.keys(), key=_dept_sort_key):
+        row = {"course": course, "department": _get_dsi_dept(course), **counts[course],
+               **_platform_spend(google[course], None if meta_error else meta[course])}
+        row["cpl"] = round(row["spend"] / row["leads"]) if row["leads"] and row["spend"] is not None else None
+        rows.append(row)
+    return rows, meta_error
 
 
-def _annotate_dept_cpl_spend(rows: List[Dict[str, Any]]) -> None:
-    """Add dept_leads, dept_spend, dept_cpl to each row so the frontend can
-    merge CPL/Spend cells for departments that span multiple courses
-    (e.g. DSCASC - UG where some courses have 0 spend)."""
-    dept_leads = defaultdict(int)
-    dept_spend = defaultdict(float)
-    for r in rows:
-        dept_leads[r["department"]] += r.get("leads", 0)
-        dept_spend[r["department"]] += r.get("spend", 0)
-    for r in rows:
-        d = r["department"]
-        d_leads = dept_leads.get(d, 0)
-        d_spend = dept_spend.get(d, 0)
-        r["dept_leads"] = d_leads
-        r["dept_spend"] = round(d_spend)
-        r["dept_cpl"] = round(d_spend / d_leads) if d_leads else None
+def fetch_dsi_daily_range(start_date, end_date):
+    return _dsi_performance(start_date, end_date, daily=True)[0]
 
 
-def fetch_dsi_cumulative_range(start_date: str, end_date: str) -> List[Dict[str, Any]]:
-    """Fetch DSI cumulative course performance for a date range (Table 2).
-
-    For the default "from inception to yesterday" range, old-account historical
-    spend (from Excel-seeded dsi_legacy_spend) is merged with new-account live
-    API spend. Leads come from the LSQ mirror.
-
-    Returns list of {department, course, leads, cpl, spend} sorted by dept order.
-    Only rows with spend > 0 or leads > 0 are included."""
-    from datetime import date as date_type
-
-    yesterday = (date_type.today() - __import__('datetime').timedelta(days=1)).isoformat()
-    is_default_range = (start_date == DSI_INCEPTION and end_date == yesterday)
-
-    # Live API spend (new account, Apr-26 onwards, GST-adjusted).
-    # Skip the API entirely when the range ends before the new account existed,
-    # otherwise Google Ads gets an inverted BETWEEN and raises (500).
-    try:
-        if date_type.fromisoformat(end_date) < date_type.fromisoformat(DSI_NEW_ACCOUNT_START):
-            live_spend = {}
-        else:
-            live_spend = _fetch_dsi_google_ads_spend_safe(DSI_NEW_ACCOUNT_START, end_date)
-    except (ValueError, TypeError):
-        live_spend = _fetch_dsi_google_ads_spend_safe(DSI_NEW_ACCOUNT_START, end_date)
-
-    # Old-account legacy spend (from Excel, Jan-26 to Mar-26, no GST)
-    legacy_spend = _fetch_dsi_legacy_spend(start_date, end_date)
-
-    # Merge spend — normalize all course labels through _rollup_to_dept
-    merged_spend = defaultdict(float)
-    for course, spend in legacy_spend.items():
-        normalized = _rollup_to_dept(course)
-        merged_spend[normalized] += spend
-    for course, spend in live_spend.items():
-        normalized = _rollup_to_dept(course)
-        merged_spend[normalized] += spend
-
-    # Leads from LSQ mirror
-    leads = _fetch_dsi_lsq_leads(start_date, end_date)
-    leads_by_course = defaultdict(int)
-    for lead in leads:
-        normalized = _rollup_to_dept(lead["course"])
-        leads_by_course[normalized] += 1
-
-    # Build rows
-    all_courses = set(merged_spend.keys()) | set(leads_by_course.keys())
-    rows = []
-    for course in all_courses:
-        spend = round(merged_spend.get(course, 0))
-        leads_count = leads_by_course.get(course, 0)
-        if spend <= 0 and leads_count <= 0:
-            continue
-        cpl = round(spend / leads_count) if leads_count else None
-        dept = _get_dsi_dept(course)
-        rows.append({
-            "department": dept,
-            "course": course,
-            "leads": leads_count,
-            "cpl": cpl,
-            "spend": spend,
-        })
-
-    rows.sort(key=lambda r: _dept_sort_key(r["course"]))
-    _annotate_dept_cpl_spend(rows)
-    return rows
+def fetch_dsi_cumulative_range(start_date, end_date):
+    return _dsi_performance(start_date, end_date)[0]
 
 
 def _fetch_dsi_legacy_spend(start_date: str, end_date: str) -> Dict[str, float]:
@@ -1027,74 +981,29 @@ DSI_T4_TARGETS = {
 
 
 def fetch_dsi_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
-    """Fetch DSI Application MIS (Table 4).
-    Mirrors Table 1/2 layout: merged department column, one row per course,
-    no per-section subtotals.  Uses cumulative spend for CPA.
-    """
-    leads = _fetch_dsi_lsq_leads(start_date, end_date)
+    google = _dsi_google_by_course(start_date, end_date)
+    meta, _, meta_error = _dsi_meta_by_course(start_date, end_date)
+    counts = defaultdict(lambda: {"submitted": 0, "google_submitted": 0, "meta_submitted": 0})
+    if start_date <= end_date:
+        for lead in _fetch_dsi_lsq_leads(start_date, end_date):
+            if (lead["application_status"] or "").strip().lower() not in APPLICATION_SUBMITTED_STATUSES:
+                continue
+            row = counts[_rollup_to_dept(lead["course"]) or "Unmapped"]
+            row["submitted"] += 1
+            platform = dsi_lead_platform(lead)
+            if platform:
+                row[f"{platform}_submitted"] += 1
 
-    submitted_counts = defaultdict(int)
-    for lead in leads:
-        status_lower = (lead["application_status"] or "").lower().strip()
-        if status_lower in APPLICATION_SUBMITTED_STATUSES:
-            course = _rollup_to_dept(lead["course"])
-            submitted_counts[course] += 1
-
-    # Use cumulative spend (legacy + live API) for consistency with Table 2
-    cumulative_rows = fetch_dsi_cumulative_range(start_date, end_date)
-    spend_data = {r["course"]: r["spend"] for r in cumulative_rows}
-
-    all_courses = set(submitted_counts.keys()) | set(spend_data.keys())
     rows = []
-    dept_submitted = defaultdict(int)
-    dept_spend = defaultdict(float)
-    grand_submitted = 0
-    grand_spend = 0
-    grand_target = 0
-
-    for course in all_courses:
-        submitted = submitted_counts.get(course, 0)
-        spend = round(spend_data.get(course, 0))
-        dept = _get_dsi_dept(course)
-        dept_submitted[dept] += submitted
-        dept_spend[dept] += spend
-        target = DSI_T4_TARGETS.get(course, 0)
-        rows.append({
-            "department": dept,
-            "course": course,
-            "submitted": submitted,
-            "spend": spend,
-            "cpa": round(spend / submitted) if submitted > 0 else 0,
-            "target": target,
-        })
-        grand_submitted += submitted
-        grand_spend += spend
-        grand_target += target
-
-    rows.sort(key=lambda r: _dept_sort_key(r["course"]))
-
-    # Department-level CPA/Spend for DSCASC - UG merging
-    for row in rows:
-        dept = row["department"]
-        d_sub = dept_submitted.get(dept, 0)
-        d_spend = round(dept_spend.get(dept, 0))
-        row["dept_cpa"] = round(d_spend / d_sub) if d_sub > 0 else 0
-        row["dept_spend"] = d_spend
-        row["dept_submitted"] = d_sub
-
-    grand_cpa = round(grand_spend / grand_submitted) if grand_submitted > 0 else 0
-    grand_total = {
-        "course": "TOTAL",
-        "submitted": grand_submitted,
-        "spend": grand_spend,
-        "cpa": grand_cpa,
-        "target": grand_target,
-    }
-
-    return {
-        "rows": rows,
-        "grand_total": grand_total,
-    }
+    for course in sorted(google.keys() | meta.keys() | counts.keys(), key=_dept_sort_key):
+        rows.append({"course": course, "department": _get_dsi_dept(course), **counts[course],
+                     **_platform_spend(google[course], None if meta_error else meta[course]),
+                     "target": DSI_T4_TARGETS.get(course, 0)})
+    total = dsi_report_total(rows, ("submitted", "google_submitted", "meta_submitted", "target"), meta_error=meta_error)
+    for row in [*rows, total]:
+        row["cpa"] = round(row["spend"] / row["submitted"]) if row["submitted"] and row["spend"] is not None else None
+    return {"rows": rows, "grand_total": {"course": "TOTAL", **total},
+            "meta_error": meta_error, "start_date": start_date, "end_date": end_date}
 
 
 # ============================================================================
@@ -1102,78 +1011,51 @@ def fetch_dsi_application_mis(start_date: str, end_date: str) -> Dict[str, Any]:
 # ============================================================================
 
 def fetch_dsi_budget_mis(start_date: str, end_date: str, db_session=None) -> Dict[str, Any]:
-    """Fetch DSI Budget MIS (Table 5).
-    Mirrors Table 1/2/4 course/department layout.  Spend is taken from the
-    cumulative Table 2 data and rolled up to the same course labels.
-    Budgets are stored per department in DsiBudgetEntry; for DSCASC - UG the
-    budget/spend/remaining cells are merged at department level.
-    """
-    # Use cumulative spend for consistency with Table 2
-    cumulative_rows = fetch_dsi_cumulative_range(start_date, end_date)
-    spend_data = {r["course"]: r["spend"] for r in cumulative_rows}
-
-    # Fetch live campaign status from Google Ads for each course
-    live_status_by_course = _fetch_dsi_google_ads_campaign_status()
-
-    # Fetch budgets from DB (stored per department/section)
+    google = _dsi_google_by_course(start_date, end_date)
+    meta, meta_status, meta_error = _dsi_meta_by_course(start_date, end_date)
+    google_status = _fetch_dsi_google_ads_campaign_status()
     section_budgets = defaultdict(float)
+    platform_budgets = defaultdict(lambda: defaultdict(float))
     if db_session:
         from backend.db.models import DsiBudgetEntry
-        entries = db_session.query(DsiBudgetEntry).all()
+        entries = db_session.query(DsiBudgetEntry).filter(
+            DsiBudgetEntry.entry_date.between(start_date, end_date)
+        ).all()
         for entry in entries:
-            if entry.section:
-                section_budgets[entry.section] += entry.amount
+            section = entry.section or "Unassigned"
+            section_budgets[section] += entry.amount
+            if entry.platform in ("google", "meta"):
+                platform_budgets[section][entry.platform] += entry.amount
 
-    all_courses = set(spend_data.keys()) | set(live_status_by_course.keys())
     rows = []
-    grand_budget = 0.0
-    grand_spend = 0.0
-    dept_budget_map = {}
-    dept_spend_map = {}
+    for course in sorted(google.keys() | meta.keys() | google_status.keys() | meta_status.keys(), key=_dept_sort_key):
+        rows.append({"department": _get_dsi_dept(course) or "Unassigned", "course": course,
+                     "status": "Live" if google_status.get(course) or meta_status.get(course) == "Live" else
+                               "Paused" if course in google_status or meta_status.get(course) == "Paused" else "—",
+                     **_platform_spend(google[course], None if meta_error else meta[course])})
+    for department in section_budgets.keys() - {row["department"] for row in rows}:
+        rows.append({"department": department, "course": "—", "status": "—",
+                     **_platform_spend(0, None if meta_error else 0)})
 
-    for course in all_courses:
-        spend = round(spend_data.get(course, 0))
-        dept = _get_dsi_dept(course)
-        # Prefer live Google Ads status; fall back to spend-based heuristic if API fails
-        is_live = live_status_by_course.get(course)
-        if is_live is None:
-            is_live = spend > 0
-        status = "Live" if is_live else "Paused"
-        rows.append({
-            "department": dept,
-            "course": course,
-            "status": status,
-            "spend": spend,
-        })
-        dept_spend_map[dept] = dept_spend_map.get(dept, 0) + spend
-
-    rows.sort(key=lambda r: _dept_sort_key(r["course"]))
-
-    # Department budget / remaining (DSCASC - UG is merged)
+    by_department = defaultdict(list)
     for row in rows:
-        dept = row["department"]
-        if dept not in dept_budget_map:
-            dept_budget_map[dept] = section_budgets.get(dept, 0.0)
-        budget = dept_budget_map[dept]
-        spend = dept_spend_map.get(dept, 0)
-        row["budget"] = round(budget)
-        row["remaining"] = round(budget - spend)
-        row["dept_budget"] = row["budget"]
-        row["dept_spend"] = spend
-        row["dept_remaining"] = row["remaining"]
+        by_department[row["department"]].append(row)
+    for department, dept_rows in by_department.items():
+        total = dsi_report_total(dept_rows, meta_error=meta_error)
+        budget = round(section_budgets[department])
+        remaining = None if total["spend"] is None else round(budget - total["spend"])
+        balances = {}
+        for platform, amount in platform_budgets[department].items():
+            spend = total[f"{platform}_spend"]
+            balances[f"{platform}_remaining"] = None if spend is None else round(amount - spend)
+        for row in dept_rows:
+            row.update(**balances, budget=budget, remaining=remaining, dept_budget=budget,
+                       dept_spend=total["spend"], dept_remaining=remaining)
 
-    for dept, budget in dept_budget_map.items():
-        grand_budget += budget
-    grand_spend = sum(dept_spend_map.values())
-
-    grand_total = {
-        "course": "TOTAL",
-        "budget": round(grand_budget),
-        "spend": grand_spend,
-        "remaining": round(grand_budget - grand_spend),
-    }
-
-    return {
-        "rows": rows,
-        "grand_total": grand_total,
-    }
+    total = dsi_report_total(rows, meta_error=meta_error)
+    budget = round(sum(section_budgets.values()))
+    return {"rows": [row for dept_rows in by_department.values() for row in dept_rows],
+            "grand_total": {"course": "TOTAL", **total, "budget": budget,
+                            "remaining": None if total["spend"] is None else round(budget - total["spend"])},
+            "budget_platforms": sorted({platform for allocations in platform_budgets.values() for platform in allocations}),
+            "meta_error": meta_error, "start_date": start_date, "end_date": end_date}
