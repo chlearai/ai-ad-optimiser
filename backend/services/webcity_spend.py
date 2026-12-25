@@ -219,7 +219,7 @@ def google_totals(start, end):
             (GOOGLE_ID, '255-327-1629'))).one_or_none()
         config = load_config()
         api = GoogleAdsConnector(account) if account and account.google_credentials else GoogleAdsApiClient(config)
-        if api.is_valid:
+        if api.is_valid and not os.getenv('MANTRI_GOOGLE_SA_JSON'):
             client = api.client
         else:
             token = config.get('google_developer_token') or config.get('developer_token')
@@ -345,7 +345,12 @@ def run_report():
             results.append('Workbook: ' + update_file(
                 session, lambda raw: report_day(reconcile_inputs(raw, amounts, end), end)))
     except Exception as exc:
-        failures.append(f'Workbook: {type(exc).__name__}')
+        reason = str(exc) if isinstance(exc, ValueError) and str(exc).startswith((
+            'Inputs:', 'Unexpected Inputs', 'Expected one PPC Report', 'Unexpected PPC Report',
+            'Missing historical PPC Report', 'Could not reconcile Inputs',
+            'Cannot verify workbook', 'Concurrent workbook edit', 'Saved file verification failed',
+        )) else type(exc).__name__
+        failures.append(f'Workbook: {reason}')
         logging.getLogger('AdOptima').exception('Webcity workbook update failed')
 
     action = f'{start} to {end}: ' + ' / '.join(results + failures)
