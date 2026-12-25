@@ -186,7 +186,7 @@ def plan(kind, today, moment=None):
             original_count=len(rows)
             rows=bind_rows(rows,kind,writer,skip_duplicate_ids=True)
             if len(rows)<original_count:
-                skipped.append({'source':source,'reason':'Duplicate Bhago Row IDs excluded','excluded_rows':original_count-len(rows)})
+                skipped.append({'source':source,'reason':'Duplicate Bhago Row IDs or changed source rows excluded','excluded_rows':original_count-len(rows)})
             recipients.extend(rows)
     if kind=='payment' and config.get('payment_policy',{}).get('mode')=='full_sheet_daily':
         return payment_daily_rows(recipients),skipped

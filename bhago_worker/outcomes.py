@@ -199,7 +199,8 @@ def schema(writer, ref, kind, attempt_limit=2):
 def identity_matches(row, recipient, indices):
     from insightdesk_bridge import mobile, normalized
     try:
-        if mobile(row[indices[0]]) != recipient['phone'] or normalized(row[indices[1]]) != normalized(recipient['name']):
+        source_name = row[indices[1]] if indices[1] is not None and indices[1] < len(row) else None
+        if mobile(row[indices[0]]) != recipient['phone'] or normalized(str(source_name or '').strip() or 'Customer') != normalized(recipient['name']):
             return False
         if recipient.get('sourceDate'):
             from insightdesk_bridge import lead_date
@@ -253,6 +254,8 @@ def bind_rows(recipients, kind, writer, skip_duplicate_ids=False):
                 if skip_duplicate_ids:continue
                 raise ValueError('Selected row has a duplicate Bhago Row ID; this row must be excluded before calling.')
             if not identity_matches(row,recipient,indices):
+                if skip_duplicate_ids:
+                    continue
                 raise ValueError('A source row moved or changed before dialing; no campaign was started.')
             col=mapping['Bhago Row ID']; old=str(row[col]).strip() if len(row)>col else ''
             if old and not re.fullmatch(r'[a-f0-9]{32}',old):
