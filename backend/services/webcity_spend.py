@@ -145,8 +145,10 @@ def update_file(session, transform):
     if output == file.content:
         return 'already matched'
     tag = file.headers.get('ETag')
-    if not tag or tag.startswith('W/') or transform(output) != output:
-        raise ValueError('Cannot verify workbook version or mapping')
+    if not tag or tag.startswith('W/'):
+        raise ValueError('Cannot verify workbook version: Drive returned no strong ETag')
+    if transform(output) != output:
+        raise ValueError('Cannot verify workbook mapping: second pass changed output')
     if read().content != file.content:
         raise ValueError('Concurrent workbook edit')
     response = session.patch(base.replace('/drive/v3/', '/upload/drive/v3/')+
@@ -336,7 +338,13 @@ def run_report():
             if end not in values:
                 failures.append(f'{platform}: yesterday unavailable')
         except Exception as exc:
-            failures.append(f'{platform}: {type(exc).__name__}')
+            reason = type(exc).__name__
+            api_errors = getattr(getattr(exc, 'failure', None), 'errors', [])
+            if api_errors:
+                code = str(api_errors[0].error_code).strip()
+                if re.fullmatch(r'[a-z_]+: [A-Z_0-9]+', code):
+                    reason = code
+            failures.append(f'{platform}: {reason}')
 
     try:
         creds = Credentials.from_service_account_info(json.loads(os.environ['MANTRI_GOOGLE_SA_JSON']),
