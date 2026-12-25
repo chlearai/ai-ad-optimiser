@@ -832,13 +832,13 @@ def _dsi_google_by_course(start_date, end_date, *, include_legacy=True, require_
 
 def _platform_spend(google, meta):
     return {"google_spend": google, "meta_spend": meta,
-            "spend": None if meta is None else google + meta}
+            "spend": google if meta is None else google + meta}
 
 
 def dsi_report_total(rows, count_keys=(), *, meta_error=None):
     total = {key: sum(row[key] for row in rows) for key in count_keys}
     total.update({
-        key: None if meta_error and key != "google_spend" else sum(row[key] for row in rows)
+        key: None if meta_error and key == "meta_spend" else sum(row[key] for row in rows)
         for key in ("google_spend", "meta_spend", "spend")
     })
     return total
@@ -869,7 +869,7 @@ def _dsi_performance(start_date, end_date, *, daily=False, google_only=False):
     for course in sorted(google.keys() | meta.keys() | counts.keys(), key=_dept_sort_key):
         row = {"course": course, "department": _get_dsi_dept(course), **counts[course],
                **_platform_spend(google[course], None if meta_error else meta[course])}
-        row["cpl"] = round(row["spend"] / row["leads"]) if row["leads"] and row["spend"] is not None else None
+        row["cpl"] = round(row["spend"] / row["leads"]) if row["leads"] and not meta_error else None
         rows.append(row)
     return rows, meta_error
 
@@ -1007,7 +1007,7 @@ def fetch_dsi_application_mis(start_date: str, end_date: str, *, google_only=Fal
                      "target": DSI_T4_TARGETS.get(course, 0)})
     total = dsi_report_total(rows, ("submitted", "google_submitted", "meta_submitted", "target"), meta_error=meta_error)
     for row in [*rows, total]:
-        row["cpa"] = round(row["spend"] / row["submitted"]) if row["submitted"] and row["spend"] is not None else None
+        row["cpa"] = round(row["spend"] / row["submitted"]) if row["submitted"] and not meta_error else None
     return {"rows": rows, "grand_total": {"course": "TOTAL", **total},
             "meta_error": meta_error, "start_date": start_date, "end_date": end_date}
 
@@ -1049,7 +1049,7 @@ def fetch_dsi_budget_mis(start_date: str, end_date: str, db_session=None) -> Dic
     for department, dept_rows in by_department.items():
         total = dsi_report_total(dept_rows, meta_error=meta_error)
         budget = round(section_budgets[department])
-        remaining = None if total["spend"] is None else round(budget - total["spend"])
+        remaining = None if meta_error else round(budget - total["spend"])
         balances = {}
         for platform, amount in platform_budgets[department].items():
             spend = total[f"{platform}_spend"]
@@ -1062,6 +1062,6 @@ def fetch_dsi_budget_mis(start_date: str, end_date: str, db_session=None) -> Dic
     budget = round(sum(section_budgets.values()))
     return {"rows": [row for dept_rows in by_department.values() for row in dept_rows],
             "grand_total": {"course": "TOTAL", **total, "budget": budget,
-                            "remaining": None if total["spend"] is None else round(budget - total["spend"])},
+                            "remaining": None if meta_error else round(budget - total["spend"])},
             "budget_platforms": sorted({platform for allocations in platform_budgets.values() for platform in allocations}),
             "meta_error": meta_error, "start_date": start_date, "end_date": end_date}

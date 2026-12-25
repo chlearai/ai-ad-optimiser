@@ -47,7 +47,7 @@ def dsi_performance(
 
     def build_total(rows, meta_error):
         total = dsi_report_total(rows, ("leads", "google_leads", "meta_leads"), meta_error=meta_error)
-        total["cpl"] = round(total["spend"] / total["leads"]) if total["leads"] and total["spend"] is not None else None
+        total["cpl"] = round(total["spend"] / total["leads"]) if total["leads"] and not meta_error else None
         return total
 
     daily_total = build_total(daily_rows, daily_error)

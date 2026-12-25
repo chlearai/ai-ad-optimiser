@@ -2153,8 +2153,8 @@
         return value == null ? '—' : '₹' + Number(value).toLocaleString('en-IN', { maximumFractionDigits: 0 });
     }
 
-    function dsiMetaNotice(error) {
-        return error ? `<p role="status">${escapeHtml(error)} Combined spend and cost metrics are unavailable.</p>` : '';
+    function dsiMetaNotice(error, metric) {
+        return error ? `<p role="status">Meta spend is unavailable. Total Spend shows Google spend only. ${metric} requires complete spend.</p>` : '';
     }
 
     function dsiMetricTable(title, rows, total, columns, sort = false) {
@@ -2236,7 +2236,7 @@
                         ${dsiMetricTable(cumulativeDates, c.rows, c.total, columns, true)}
                     </div>
                 </div>
-                ${dsiMetaNotice(d.meta_error || c.meta_error)}
+                ${dsiMetaNotice(d.meta_error || c.meta_error, 'CPL')}
                 <p>${escapeHtml(data.gst_note)}</p>
             </section>
         `;
@@ -2250,7 +2250,7 @@
         $('reportContent').innerHTML = `${dsiTabBar()}<div class="card dsu-performance-card">
             <div class="card-header"><div class="report-title">DSI Application MIS</div></div>
             ${dsiMetricTable('Application MIS', data.rows, data.grand_total, columns)}
-            ${dsiMetaNotice(data.meta_error)}
+            ${dsiMetaNotice(data.meta_error, 'CPA')}
         </div>`;
     }
 
@@ -2381,7 +2381,7 @@
                 
 </div>
 
-                ${dsiMetaNotice(data.meta_error)}
+                ${dsiMetaNotice(data.meta_error, 'Combined budget balance')}
                 <!-- Budget Entries List -->
                 <div style="overflow-x:auto;">
                 <div class="report-table-container">
@@ -4946,7 +4946,7 @@
         }
     })();
     </script>
-<script src="/static/dsu-intelligence.js?v=7"></script>
+<script src="/static/dsu-intelligence.js?v=8"></script>
 <script src="/static/tlg-calling-analysis.js"></script>
 </body>
 </html>
