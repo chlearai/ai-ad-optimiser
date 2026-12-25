@@ -371,10 +371,10 @@ def recipients_from_workbook(book, run):
                     try:
                         day = lead_date(row[date_i])
                     except ValueError:
-                        if not full_merch:
+                        if not full_merch and not run.get('_full_sheet_leads'):
                             raise
                         day = None
-                    if not full_merch and not dt.date.fromisoformat(run["start_date"]) <= day <= dt.date.fromisoformat(run["end_date"]):
+                    if not full_merch and not run.get('_full_sheet_leads') and not dt.date.fromisoformat(run["start_date"]) <= day <= dt.date.fromisoformat(run["end_date"]):
                         continue
                 phone = mobile(row[phone_i])
                 person = str((row[name_i] if name_i is not None else None) or "").strip() or "Customer"
@@ -532,6 +532,8 @@ def campaign_attempt_budget(run, rows, today=None):
         return 1
     if run.get('source')=='payment_reminder' and run.get('calling_type')=='payment':
         return 3
+    if run.get('_full_sheet_lead_day'):
+        return 2
     if run.get('requested_by')=='daily_backlog':
         from backlog import remaining_lead_attempts
         budgets={remaining_lead_attempts(row) for row in rows}
@@ -565,6 +567,7 @@ def preview(run):
         job = {"runId": run["id"], "source": run["source"], "type": run["calling_type"], "test": run["source"] in TEST_SOURCES,
                "campaignName": name, "recipients": rows, "sourceSnapshot": snapshot}
         job['totalAttempts']=campaign_attempt_budget(run,rows)
+        if run.get('_full_sheet_lead_day'):job['_full_sheet_lead_day']=run['_full_sheet_lead_day']
         if run.get('_merch_catchup_day'):job['_merch_catchup_day']=run['_merch_catchup_day']
         if run.get('approved_extra_attempt_date'):job['approved_extra_attempt_date']=run['approved_extra_attempt_date']
         if os.environ.get('BHAGO_RESULTS_ENABLED')=='true':

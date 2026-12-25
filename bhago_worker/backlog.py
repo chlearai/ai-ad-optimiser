@@ -131,6 +131,11 @@ def lead_unresolved_phones(except_run=None):
 def validate_lead_job(job, history=None, unresolved=None):
     """Final fail-closed check before a production lead campaign can be submitted."""
     if job.get('type')!='lead' or job.get('test') or job.get('source') in ('test','test_lead','test_payment'):return
+    if job.get('_full_sheet_lead_day'):
+        from insightdesk_bridge import IST
+        if job['_full_sheet_lead_day'] != dt.datetime.now(IST).date().isoformat():
+            raise ValueError('Full-sheet lead authorization expired')
+        return
     from outcomes import merge_calls, lead_has_connected, lead_is_unconnected, TERMINAL
     from insightdesk_bridge import IST
     if history is None:history=known_lead_phone_history()
@@ -165,6 +170,7 @@ def plan(kind, today, moment=None):
     from insightdesk_bridge import read_source,get_value,MERCH_CATCHUP_DAY
     sources=['swiggy','zomato'] if kind=='lead' else ['payment_reminder']
     config=json.loads(get_value('bhago:18:schedule') or '{}')
+    full_lead = kind == 'lead' and today.isoformat() >= '2026-12-26'
     recipients=[];skipped=[]
     merch_catchup = kind == 'lead' and today.isoformat() == MERCH_CATCHUP_DAY
     with google_session(write=True) as session:
@@ -178,6 +184,7 @@ def plan(kind, today, moment=None):
                 skipped.append({'source':source,'reason':'No Editor access'});continue
             run={'source':source,'calling_type':kind,'start_date':'0001-01-01',
                  'end_date':(today if kind=='lead' else today-dt.timedelta(days=1)).isoformat(),'_allow_empty':True,'_skip_invalid':True}
+            if full_lead:run['_full_sheet_leads']=True
             if kind=='payment' and config.get('payment_policy',{}).get('mode')=='full_sheet_daily':
                 run['_ignore_payment_dates']=True
             if merch_catchup and source=='swiggy':run['_merch_catchup_day']=MERCH_CATCHUP_DAY
@@ -190,6 +197,8 @@ def plan(kind, today, moment=None):
             recipients.extend(rows)
     if kind=='payment' and config.get('payment_policy',{}).get('mode')=='full_sheet_daily':
         return payment_daily_rows(recipients),skipped
+    if full_lead:
+        return payment_daily_rows(recipients), skipped
     stored=load_states([state_key(r['source_ref']['row_id']) for r in recipients])
     states={r['source_ref']['row_id']:stored.get(state_key(r['source_ref']['row_id'])) for r in recipients}
     blocked = lead_unresolved_phones() if kind=='lead' else set()
@@ -310,6 +319,9 @@ def tick(moment=None):
         from rollover import settle
         if not settle(kind,moment):continue
         if not (12 if kind=='lead' else 10)<=moment.hour<18:continue
+        full_lead = kind == 'lead' and moment.date().isoformat() >= '2026-12-26'
+        marker = f'bhago:18:schedule:{moment.date().isoformat()}:lead_full_sheet'
+        if full_lead and get_value(marker):continue
         rows,skipped=plan(kind,moment.date(),moment)
         if not rows:continue
         run_id=uuid.uuid4().hex
@@ -321,10 +333,17 @@ def tick(moment=None):
              'requested_by':'daily_backlog','created_at':now(),'message':'Yesterday first, then oldest unprocessed backlog.'}
         if moment.date().isoformat()==MERCH_CATCHUP_DAY and any(is_merch_catchup(r, MERCH_CATCHUP_DAY) for r in rows):
             run['_merch_catchup_day']=MERCH_CATCHUP_DAY
+        if full_lead:
+            run.update(_full_sheet_leads=True, _full_sheet_lead_day=moment.date().isoformat(),
+                       message='Daily Lead Calling from the current Swiggy and Zomato sheets.')
         save_state(run['_plan_key'],rows)
         with connect() as db,db.cursor() as cur:
             cur.execute('SELECT value FROM app_settings WHERE key=%s FOR UPDATE',(KEY,));old=cur.fetchone()
             if old and json.loads(old[0]).get('state') in ('queued_preview','reading','ready','queued_launch','launching'):return
+            if full_lead:
+                cur.execute('INSERT INTO app_settings(key,value,created_at,updated_at) VALUES(%s,%s,NOW(),NOW()) ON CONFLICT(key) DO NOTHING',
+                            (marker,json.dumps({'run_id':run_id,'records':len(rows)})))
+                if not cur.rowcount:return
             cur.execute('INSERT INTO app_settings(key,value,created_at,updated_at) VALUES(%s,%s,NOW(),NOW()) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()', (KEY,json.dumps(run)))
         return True
     if inspections:
