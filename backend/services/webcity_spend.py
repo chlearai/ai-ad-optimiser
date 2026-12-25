@@ -308,9 +308,9 @@ def run_report():
     from backend.db.database import SessionLocal
     from backend.db.models import Account
     from backend.db.mini_robos_models import RoboAgent, RoboAudit
-    from backend.services.webcity_report import report_day
-    from google.auth.transport.requests import AuthorizedSession
+    from backend.services.webcity_native import update_native
     from google.oauth2.service_account import Credentials
+    from googleapiclient.discovery import build
 
     end = datetime.now(IST).date() - timedelta(days=1)
     start = end - timedelta(days=14)
@@ -348,10 +348,9 @@ def run_report():
 
     try:
         creds = Credentials.from_service_account_info(json.loads(os.environ['MANTRI_GOOGLE_SA_JSON']),
-            scopes=['https://www.googleapis.com/auth/drive'])
-        with AuthorizedSession(creds) as session:
-            results.append('Workbook: ' + update_file(
-                session, lambda raw: report_day(reconcile_inputs(raw, amounts, end), end)))
+            scopes=['https://www.googleapis.com/auth/spreadsheets'])
+        sheets = build('sheets', 'v4', credentials=creds, cache_discovery=False).spreadsheets()
+        results.append('Workbook: ' + update_native(sheets, amounts, end))
     except Exception as exc:
         reason = str(exc) if isinstance(exc, ValueError) and str(exc).startswith((
             'Inputs:', 'Unexpected Inputs', 'Expected one PPC Report', 'Unexpected PPC Report',
