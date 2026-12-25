@@ -91,6 +91,49 @@ def sync(session, day, amount, google=False):
     return update_file(session, lambda raw: prepare(raw, day, amount, google))
 
 
+def reconcile_inputs(raw, amounts_by_platform, through):
+    """Reconcile verified dates in the last 15 closed days in a single workbook edit."""
+    book = load_workbook(io.BytesIO(raw), read_only=True)
+    try:
+        inputs = book['Inputs']
+        changes = {}
+        for platform, amounts in amounts_by_platform.items():
+            col, header = {'meta': ('C', 'Meta spend (₹)'), 'google': ('E', 'Google spend (₹)')}[platform]
+            if inputs[f'{col}29'].value != header:
+                raise ValueError(f'Unexpected Inputs {platform} header')
+            for day, amount in amounts.items():
+                if not through - timedelta(days=14) <= day <= through:
+                    raise ValueError('Spend date outside reconciliation window')
+                if not amount.is_finite() or amount < 0 or amount != amount.quantize(Decimal('.01')):
+                    raise ValueError('Invalid verified spend')
+                address = f'{col}{locate(inputs, day)}'
+                prior = inputs[address].value
+                if prior is not None and type(prior) not in (float, int):
+                    raise ValueError(f'Inputs {address} contains nonnumeric data')
+                if prior is None or Decimal(str(prior)) != amount:
+                    changes[address.encode()] = format(amount, 'f').encode()
+        path = inputs._worksheet_path
+    finally:
+        book.close()
+    if not changes:
+        return raw
+
+    output = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw)) as source, zipfile.ZipFile(output, 'w') as target:
+        for entry in source.infolist():
+            contents = source.read(entry)
+            if entry.filename == path:
+                for address, value in changes.items():
+                    pattern = rb'<c\b(?=[^>]*\br="' + address + rb'")([^>]*?)(?:/>|>\s*(?:<v>[^<]*</v>)?\s*</c>)'
+                    contents, count = re.subn(
+                        pattern, lambda match: b'<c' + match[1] + b'><v>' + value + b'</v></c>', contents
+                    )
+                    if count != 1:
+                        raise ValueError(f'Could not reconcile Inputs {address.decode()}')
+            target.writestr(entry, contents)
+    return output.getvalue()
+
+
 def update_file(session, transform):
     base = 'https://www.googleapis.com/drive/v3/files/'+TARGET
     def read():
@@ -162,13 +205,14 @@ def cost(client, day):
     return (Decimal(row.metrics.cost_micros)/1000000).quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
 
 
-def run_google(day):
+def google_totals(start, end):
+    from datetime import date
+    from decimal import ROUND_HALF_UP
     from backend.db.database import SessionLocal
     from backend.db.models import Account
     from backend.services.connectors import GoogleAdsConnector
     from backend.services.google_ads import GoogleAdsApiClient
     from backend.services.config import load_config
-    from google.auth.transport.requests import AuthorizedSession
     from google.oauth2.service_account import Credentials
     with SessionLocal() as db:
         account = db.query(Account).filter(Account.google_external_id.in_(
@@ -176,7 +220,7 @@ def run_google(day):
         config = load_config()
         api = GoogleAdsConnector(account) if account and account.google_credentials else GoogleAdsApiClient(config)
         if api.is_valid:
-            amount = cost(api.client, day)
+            client = api.client
         else:
             token = config.get('google_developer_token') or config.get('developer_token')
             if not token:
@@ -185,8 +229,26 @@ def run_google(day):
             ads_creds = Credentials.from_service_account_info(
                 json.loads(os.environ['MANTRI_GOOGLE_SA_JSON']),
                 scopes=['https://www.googleapis.com/auth/adwords'])
-            amount = cost(GoogleAdsClient(credentials=ads_creds, developer_token=token,
-                                          use_proto_plus=True), day)
+            client = GoogleAdsClient(credentials=ads_creds, developer_token=token, use_proto_plus=True)
+        query = ("SELECT customer.id, customer.currency_code, customer.time_zone, segments.date, "
+                 "metrics.cost_micros FROM customer "
+                 f"WHERE segments.date BETWEEN '{start.isoformat()}' AND '{end.isoformat()}'")
+        rows = client.get_service('GoogleAdsService').search(customer_id=GOOGLE_ID, query=query)
+        amounts = {}
+        for row in rows:
+            day = date.fromisoformat(row.segments.date)
+            if (day in amounts or str(row.customer.id) != GOOGLE_ID or row.customer.currency_code != 'INR'
+                    or row.customer.time_zone not in ('Asia/Kolkata','Asia/Calcutta')):
+                raise ValueError('Unexpected Google Ads spend row')
+            amounts[day] = (Decimal(row.metrics.cost_micros) / 1000000).quantize(
+                Decimal('.01'), rounding=ROUND_HALF_UP)
+        return amounts
+
+
+def run_google(day):
+    from google.auth.transport.requests import AuthorizedSession
+    from google.oauth2.service_account import Credentials
+    amount = google_totals(day, day)[day]
     creds = Credentials.from_service_account_info(json.loads(os.environ['MANTRI_GOOGLE_SA_JSON']),
         scopes=['https://www.googleapis.com/auth/drive'])
     with AuthorizedSession(creds) as session:
@@ -237,3 +299,58 @@ def run():
         db.add(RoboAudit(agent_id=agent.id, who='Webcity spend', action=row_status+' / '+meta+' / '+google, detail={}))
     if errors:
         raise RuntimeError(', '.join(errors))
+
+
+def run_report():
+    from datetime import date
+    from backend.db.database import SessionLocal
+    from backend.db.models import Account
+    from backend.db.mini_robos_models import RoboAgent, RoboAudit
+    from backend.services.webcity_report import report_day
+    from google.auth.transport.requests import AuthorizedSession
+    from google.oauth2.service_account import Credentials
+
+    end = datetime.now(IST).date() - timedelta(days=1)
+    start = end - timedelta(days=14)
+    amounts, results, failures = {}, [], []
+
+    def meta_totals():
+        with SessionLocal() as db:
+            account = db.query(Account).filter(Account.meta_external_id.in_((ACCOUNT, 'act_'+ACCOUNT))).one()
+            rows, _ = fetch_meta_insights(account, start, end)
+        values = {}
+        for row in rows:
+            day = date.fromisoformat(row['date_start'])
+            if day in values:
+                raise ValueError('Duplicate Meta spend date')
+            values[day] = Decimal(str(row['spend']))
+        return values
+
+    for platform, fetch in [('meta', meta_totals), ('google', lambda: google_totals(start, end))]:
+        try:
+            values = fetch()
+            if not values:
+                raise ValueError('No spend rows returned')
+            amounts[platform] = values
+            results.append(f'{platform}: {len(values)} source dates')
+            if end not in values:
+                failures.append(f'{platform}: yesterday unavailable')
+        except Exception as exc:
+            failures.append(f'{platform}: {type(exc).__name__}')
+
+    try:
+        creds = Credentials.from_service_account_info(json.loads(os.environ['MANTRI_GOOGLE_SA_JSON']),
+            scopes=['https://www.googleapis.com/auth/drive'])
+        with AuthorizedSession(creds) as session:
+            results.append('Workbook: ' + update_file(
+                session, lambda raw: report_day(reconcile_inputs(raw, amounts, end), end)))
+    except Exception as exc:
+        failures.append(f'Workbook: {type(exc).__name__}')
+        logging.getLogger('AdOptima').exception('Webcity workbook update failed')
+
+    action = f'{start} to {end}: ' + ' / '.join(results + failures)
+    with SessionLocal.begin() as db:
+        agent = db.query(RoboAgent).filter_by(slug='webcity-meta-spend').one()
+        db.add(RoboAudit(agent_id=agent.id, who='Webcity spend', action=action, detail={}))
+    if failures:
+        raise RuntimeError(action)

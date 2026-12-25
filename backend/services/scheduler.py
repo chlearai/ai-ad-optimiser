@@ -42,8 +42,8 @@ def start_scheduler():
     _scheduler.add_job(verify, 'cron', year=2026, month=12, day=21, hour=6, minute=15,
                        timezone='Asia/Kolkata', id='verify_webcity_20261220',
                        replace_existing=True, max_instances=1, misfire_grace_time=3600)
-    from backend.services.webcity_spend import run as webcity_spend
-    _scheduler.add_job(webcity_spend, 'cron', hour=6, minute=0, timezone='Asia/Kolkata',
+    from backend.services.webcity_spend import run_report as webcity_spend
+    _scheduler.add_job(webcity_spend, 'cron', hour=8, minute=30, timezone='Asia/Kolkata',
                        id='webcity_meta_spend', replace_existing=True, max_instances=1,
                        coalesce=True, misfire_grace_time=3600)
     # Recalculate schedules every minute

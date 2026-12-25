@@ -10,6 +10,47 @@ DAY = date(2026,12,19)
 COST = Decimal('8491.54')
 
 class TestSpend(TestCase):
+    def test_report_adds_one_day_per_block_and_preserves_adjacent_data(self):
+        from backend.services.webcity_report import report_day
+        from datetime import timedelta
+        report = self.book.create_sheet('PPC Report')
+        for n,label in [(1,'META'), (7,'Google'), (13,'Blended')]:
+            report.cell(n, 2, label)
+            report.cell(n+1, 2, 'Date')
+            for c,v in enumerate([DAY, 0, 10, 0], 2):
+                report.cell(n+2,c,v)
+            report.cell(n+3,2,'Sum')
+        report['G4'] = 777
+        self.upload_fixture()
+        tomorrow = DAY + timedelta(days=1)
+        output = report_day(self.file.content,tomorrow)
+        self.assertEqual(report_day(output,tomorrow),output)
+        updated = load_workbook(io.BytesIO(output))['PPC Report']
+        self.assertEqual(updated['G4'].value,777)
+        for day_row, total in [(4,5),(11,12),(18,19)]:
+            self.assertEqual(updated[f'B{day_row}'].value.date(),tomorrow)
+            self.assertEqual(updated[f'D{total}'].value,f'=SUM(D{day_row-1}:D{day_row})')
+            self.assertIn('Inputs!', updated[f'D{day_row}'].value)
+
+    def test_reconcile_verified_amounts_preserves_missing_dates(self):
+        from backend.services.webcity_spend import reconcile_inputs
+        previous = date(2026, 12, 18)
+        self.inputs['C29'] = 'Meta spend (₹)'
+        self.inputs['E29'] = 'Google spend (₹)'
+        self.inputs['B47'] = previous
+        self.inputs['C47'] = 100
+        self.inputs['C48'] = 50
+        self.inputs['E48'].number_format = '#,##0.00'
+        self.upload_fixture()
+        values = {'meta': {DAY: COST}, 'google': {DAY: Decimal('21.50')}}
+        updated = reconcile_inputs(self.file.content, values, DAY)
+        self.assertEqual(reconcile_inputs(updated, values, DAY), updated)
+        book = load_workbook(io.BytesIO(updated))
+        self.assertEqual(book['Inputs']['C47'].value, 100)
+        self.assertEqual(book['Inputs']['C48'].value, float(COST))
+        self.assertEqual(book['Inputs']['E48'].value, 21.5)
+        self.assertEqual(book['PPC MIS']['G11'].value, self.ppc['G11'].value)
+
     def test_daily_rollover(self):
         from backend.services.webcity_rows import day_row
         from backend.services.webcity_spend import prepare
