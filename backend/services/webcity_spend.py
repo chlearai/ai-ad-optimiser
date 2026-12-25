@@ -216,6 +216,8 @@ def google_totals(start, end):
     from backend.services.google_ads import GoogleAdsApiClient
     from backend.services.config import load_config
     from google.oauth2.service_account import Credentials
+    from google.api_core.exceptions import PermissionDenied
+    from google.ads.googleads.errors import GoogleAdsException
     with SessionLocal() as db:
         account = db.query(Account).filter(Account.google_external_id.in_(
             (GOOGLE_ID, '255-327-1629'))).one_or_none()
@@ -235,7 +237,16 @@ def google_totals(start, end):
         query = ("SELECT customer.id, customer.currency_code, customer.time_zone, segments.date, "
                  "metrics.cost_micros FROM customer "
                  f"WHERE segments.date BETWEEN '{start.isoformat()}' AND '{end.isoformat()}'")
-        rows = client.get_service('GoogleAdsService').search(customer_id=GOOGLE_ID, query=query)
+        def query_rows(connection):
+            return list(connection.get_service('GoogleAdsService').search(customer_id=GOOGLE_ID, query=query))
+
+        try:
+            rows = query_rows(client)
+        except (PermissionDenied, GoogleAdsException) as exc:
+            rpc_code = exc.error.code() if isinstance(exc, GoogleAdsException) else exc.grpc_status_code
+            if not api.is_valid or client is api.client or getattr(rpc_code, 'name', '') != 'PERMISSION_DENIED':
+                raise
+            rows = query_rows(api.client)
         amounts = {}
         for row in rows:
             day = date.fromisoformat(row.segments.date)
@@ -303,12 +314,33 @@ def run():
         raise RuntimeError(', '.join(errors))
 
 
+def verified_source_leads(session, day):
+    response = session.get(
+        f'https://www.googleapis.com/drive/v3/files/{TARGET}?alt=media&supportsAllDrives=true', timeout=35)
+    response.raise_for_status()
+    workbook = load_workbook(io.BytesIO(response.content), read_only=True, data_only=True)
+    try:
+        ppc = workbook['PPC MIS']
+        if ppc['C6'].value != 'Google Ads' or ppc['F6'].value not in ('Meta CRM', 'Meta Ads'):
+            raise ValueError('Unexpected developer PPC MIS headers')
+        row = locate(ppc, day)
+        counts = {column: ppc[f'{column}{row}'].value for column in ('C','F','I')}
+        if any(type(value) not in (int,float) or value < 0 or value != int(value) for value in counts.values()):
+            raise ValueError('Developer PPC counts pending')
+        if counts['C'] + counts['F'] != counts['I']:
+            raise ValueError('Developer PPC counts do not reconcile')
+        return {column: int(value) for column,value in counts.items()}
+    finally:
+        workbook.close()
+
+
 def run_report():
     from datetime import date
     from backend.db.database import SessionLocal
     from backend.db.models import Account
     from backend.db.mini_robos_models import RoboAgent, RoboAudit
     from backend.services.webcity_native import update_native
+    from google.auth.transport.requests import AuthorizedSession
     from google.oauth2.service_account import Credentials
     from googleapiclient.discovery import build
 
@@ -348,9 +380,16 @@ def run_report():
 
     try:
         creds = Credentials.from_service_account_info(json.loads(os.environ['MANTRI_GOOGLE_SA_JSON']),
-            scopes=['https://www.googleapis.com/auth/spreadsheets'])
+            scopes=['https://www.googleapis.com/auth/spreadsheets','https://www.googleapis.com/auth/drive.readonly'])
+        leads = None
+        try:
+            with AuthorizedSession(creds) as session:
+                leads = verified_source_leads(session, end)
+            results.append('Developer lead counts reconciled')
+        except Exception as exc:
+            failures.append(f'Developer lead counts: {type(exc).__name__}')
         sheets = build('sheets', 'v4', credentials=creds, cache_discovery=False).spreadsheets()
-        results.append('Workbook: ' + update_native(sheets, amounts, end))
+        results.append('Workbook: ' + update_native(sheets, amounts, end, leads))
     except Exception as exc:
         reason = str(exc) if isinstance(exc, ValueError) and str(exc).startswith((
             'Inputs:', 'Unexpected Inputs', 'Expected one PPC Report', 'Unexpected PPC Report',

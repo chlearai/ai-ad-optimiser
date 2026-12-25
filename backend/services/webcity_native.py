@@ -16,7 +16,7 @@ def day_serial(value):
     return None
 
 
-def update_native(sheets, amounts, through):
+def update_native(sheets, amounts, through, verified_leads=None):
     meta = sheets.get(spreadsheetId=NATIVE_ID, fields='sheets(properties(sheetId,title))').execute()
     ids = {s['properties']['title']: s['properties']['sheetId'] for s in meta['sheets']}
     ranges = ["Inputs!B29:E", "'PPC Report'!B:E"]
@@ -80,8 +80,10 @@ def update_native(sheets, amounts, through):
         lead = f"INDEX('PPC MIS'!${lead_col}$11:${lead_col}$1000,MATCH(B{row},'PPC MIS'!$B$11:$B$1000,0))"
         spend = ','.join(f'INDEX(Inputs!${col}$30:${col}$1000,MATCH(B{row},Inputs!$B$30:$B$1000,0))'
                          for col in spend_cols)
-        put('PPC Report',row,2,[serial,
-            f'=IFERROR(IF(COUNT({lead}),{lead},""),"")',
+        lead_formula = f'=IFERROR(IF(COUNT({lead}),{lead},""),"")'
+        if verified_leads is not None:
+            lead_formula = f'=IFERROR(IF(COUNT({lead}),{lead},{verified_leads[lead_col]}),{verified_leads[lead_col]})'
+        put('PPC Report',row,2,[serial, lead_formula,
             f'=IFERROR(IF(COUNT({spend})={len(spend_cols)},SUM({spend}),""),"")',
             f'=IFERROR(IF(COUNT(C{row}:D{row})=2,D{row}/C{row},""),"")'])
         leads, costs = f'C{start}:C{total-1}', f'D{start}:D{total-1}'
