@@ -3,6 +3,35 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {assertCallingWindow}=require('./calling-window.cjs');
 
+async function recordIrideNoonAudience(page, directory) {
+  const moment = new Date();
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', hourCycle: 'h23', hour: '2-digit', minute: '2-digit'
+  }).formatToParts(moment);
+  const hour = Number(parts.find(part => part.type === 'hour').value);
+  const minute = Number(parts.find(part => part.type === 'minute').value);
+  if (hour !== 12 || minute < 14 || minute > 24 || Date.now() - (page._bhagoIrideProbeAt || 0) < 60000) return;
+  page._bhagoIrideProbeAt = Date.now();
+  const contactPage = await page.context().newPage();
+  try {
+    await contactPage.goto('https://samvaad.sakhaa.ai/dashboard/leads/contacts', {waitUntil:'domcontentloaded', timeout:12000});
+    await contactPage.getByText('chlearbhago@gmail.com', {exact:false}).first().waitFor({state:'attached',timeout:8000});
+    await contactPage.getByRole('combobox',{name:'Source filter'}).selectOption(
+      {label:'BhaGoMo iRide /bhago-iride enquiry form'}, {timeout:8000});
+    await contactPage.getByRole('button',{name:'More filters'}).click({timeout:5000});
+    await contactPage.getByRole('combobox',{name:'Date basis'}).selectOption({label:'Created date'},{timeout:5000});
+    await contactPage.getByRole('combobox',{name:'Date range'}).selectOption({label:'Today'},{timeout:5000});
+    await contactPage.getByRole('button',{name:'Remove Date range filter'}).waitFor({timeout:5000});
+    const total = await contactPage.getByRole('tab',{name:/^All contacts \d/}).innerText({timeout:8000});
+    const count = Number(total.match(/\d[\d,]*/)[0].replace(/,/g,''));
+    const temp = path.join(directory,'iride-noon-audience.tmp');
+    fs.writeFileSync(temp,JSON.stringify({count,checked_at:new Date().toISOString()}));
+    fs.renameSync(temp,path.join(directory,'iride-noon-audience.json'));
+  } finally {
+    await contactPage.close();
+  }
+}
+
 exports.run=async function(ctx,request) {
   const {page,PRIVATE,prepare,SETTINGS,assertWorkspace}=ctx;
   if(request.stage==='insightdesk_ping') {
@@ -29,6 +58,8 @@ exports.run=async function(ctx,request) {
       const temporary=path.join(PRIVATE,'samvaad-state.tmp');
       fs.writeFileSync(temporary,JSON.stringify(await page.context().storageState()),{mode:0o600});
       fs.renameSync(temporary,path.join(PRIVATE,'samvaad-state.json'));
+      try { await recordIrideNoonAudience(page,PRIVATE); }
+      catch (error) { console.warn('I-Ride noon audience check unavailable:',error.name); }
     }
     return;
   }

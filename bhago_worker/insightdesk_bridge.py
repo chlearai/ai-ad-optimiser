@@ -106,6 +106,13 @@ def heartbeat():
     except (OSError, ValueError):pass
     ready = browser.get("ready", False) and age < 40
     with connect() as db, db.cursor() as cur:
+        try:
+            iride = json.loads((PRIVATE / 'iride-noon-audience.json').read_text())
+        except (OSError, ValueError):
+            iride = None
+        if iride:
+            cur.execute("INSERT INTO app_settings(key,value,created_at,updated_at) VALUES(%s,%s,NOW(),NOW()) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()",
+                        ('bhago:18:iride_noon_audience', json.dumps(iride)))
         cur.execute("INSERT INTO app_settings(key,value,created_at,updated_at) VALUES(%s,%s,NOW(),NOW()) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()",
                     (f"bhago:{ACCOUNT}:worker", json.dumps({"browser_ready": bool(ready), "browser_status":browser_status, "calling_enabled": calling_enabled(), "runtime": os.environ.get('BHAGO_RUNTIME', 'local'), "results_enabled":os.environ.get('BHAGO_RESULTS_ENABLED')=='true', "backlog_enabled":os.environ.get('BHAGO_BACKLOG_ENABLED')=='true', "schedule_enabled":os.environ.get('BHAGO_SCHEDULE_ENABLED')=='true', "revision":os.environ.get('RAILWAY_GIT_COMMIT_SHA',''), "updated_at": now()})))
     return ready
