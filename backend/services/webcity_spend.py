@@ -336,6 +336,8 @@ def verified_source_leads(session, day):
 
 def run_report():
     from datetime import date
+    from time import sleep
+    from requests.exceptions import ConnectionError, Timeout
     from backend.db.database import SessionLocal
     from backend.db.models import Account
     from backend.db.mini_robos_models import RoboAgent, RoboAudit
@@ -345,13 +347,20 @@ def run_report():
     from googleapiclient.discovery import build
 
     end = datetime.now(IST).date() - timedelta(days=1)
-    start = end - timedelta(days=14)
+    start = end
     amounts, results, failures = {}, [], []
 
     def meta_totals():
-        with SessionLocal() as db:
-            account = db.query(Account).filter(Account.meta_external_id.in_((ACCOUNT, 'act_'+ACCOUNT))).one()
-            rows, _ = fetch_meta_insights(account, start, end)
+        for attempt in range(3):
+            try:
+                with SessionLocal() as db:
+                    account = db.query(Account).filter(Account.meta_external_id.in_((ACCOUNT, 'act_'+ACCOUNT))).one()
+                    rows, _ = fetch_meta_insights(account, end, end)
+                break
+            except (Timeout, ConnectionError):
+                if attempt == 2:
+                    raise
+                sleep(2 ** attempt)
         values = {}
         for row in rows:
             day = date.fromisoformat(row['date_start'])
@@ -371,6 +380,11 @@ def run_report():
                 failures.append(f'{platform}: yesterday unavailable')
         except Exception as exc:
             reason = type(exc).__name__
+            if platform == 'google':
+                # Google API Core exposes structured ErrorInfo without raw credentials or headers.
+                error_reason = getattr(exc, 'reason', None)
+                if isinstance(error_reason, str) and re.fullmatch(r'[A-Z_0-9]+', error_reason):
+                    reason += f' ({error_reason})'
             api_errors = getattr(getattr(exc, 'failure', None), 'errors', [])
             if api_errors:
                 code = str(api_errors[0].error_code).strip()
