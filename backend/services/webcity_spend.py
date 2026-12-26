@@ -207,6 +207,10 @@ def cost(client, day):
     return (Decimal(row.metrics.cost_micros)/1000000).quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
 
 
+class WebcityAccessError(RuntimeError):
+    pass
+
+
 def google_totals(start, end):
     from datetime import date
     from decimal import ROUND_HALF_UP
@@ -243,10 +247,45 @@ def google_totals(start, end):
         try:
             rows = query_rows(client)
         except (PermissionDenied, GoogleAdsException) as exc:
-            rpc_code = exc.error.code() if isinstance(exc, GoogleAdsException) else exc.grpc_status_code
-            if not api.is_valid or client is api.client or getattr(rpc_code, 'name', '') != 'PERMISSION_DENIED':
+            if not os.getenv('MANTRI_GOOGLE_SA_JSON'):
                 raise
-            rows = query_rows(api.client)
+            # Only report grant presence for the known Webcity access paths.
+            # Never query spend for the manager or any other customer.
+            linked = '3517653501'
+            chlear = '1582672897'
+            grants = None
+            try:
+                service = client.get_service('CustomerService')
+                grants = {r.split('/')[-1] for r in service.list_accessible_customers().resource_names}
+            except Exception:
+                pass
+            paths = [linked]
+            if grants and chlear in grants:
+                paths.append(chlear)
+            for manager in paths:
+                managed = GoogleAdsClient(credentials=ads_creds, developer_token=token,
+                                          login_customer_id=manager, use_proto_plus=True)
+                try:
+                    rows = query_rows(managed)
+                    break
+                except (PermissionDenied, GoogleAdsException):
+                    continue
+            else:
+                if api.is_valid:
+                    try:
+                        rows = query_rows(api.client)
+                    except (PermissionDenied, GoogleAdsException):
+                        rows = None
+                else:
+                    rows = None
+                if rows is None:
+                    detail = 'grant lookup unavailable' if grants is None else (
+                        f'direct={GOOGLE_ID in grants}, linked manager={linked in grants}, '
+                        f'CHLEAR={chlear in grants}, any grant={bool(grants)}')
+                    expected = 'mantri-sheets@mis-report-dashdoard.iam.gserviceaccount.com'
+                    raise WebcityAccessError(
+                        f'Webcity access failed: expected identity={ads_creds.service_account_email == expected}, '
+                        + detail) from exc
         amounts = {}
         for row in rows:
             day = date.fromisoformat(row.segments.date)
@@ -379,7 +418,7 @@ def run_report():
             if end not in values:
                 failures.append(f'{platform}: yesterday unavailable')
         except Exception as exc:
-            reason = type(exc).__name__
+            reason = str(exc) if isinstance(exc, WebcityAccessError) else type(exc).__name__
             if platform == 'google':
                 # Google API Core exposes structured ErrorInfo without raw credentials or headers.
                 error_reason = getattr(exc, 'reason', None)
