@@ -184,7 +184,9 @@ def plan(kind, today, moment=None):
                 skipped.append({'source':source,'reason':'No Editor access'});continue
             run={'source':source,'calling_type':kind,'start_date':'0001-01-01',
                  'end_date':(today if kind=='lead' else today-dt.timedelta(days=1)).isoformat(),'_allow_empty':True,'_skip_invalid':True}
-            if full_lead:run['_full_sheet_leads']=True
+            if full_lead:
+                yesterday = (today - dt.timedelta(days=1)).isoformat()
+                run.update(start_date=yesterday, end_date=yesterday)
             if kind=='payment' and config.get('payment_policy',{}).get('mode')=='full_sheet_daily':
                 run['_ignore_payment_dates']=True
             if merch_catchup and source=='swiggy':run['_merch_catchup_day']=MERCH_CATCHUP_DAY
@@ -334,8 +336,8 @@ def tick(moment=None):
         if moment.date().isoformat()==MERCH_CATCHUP_DAY and any(is_merch_catchup(r, MERCH_CATCHUP_DAY) for r in rows):
             run['_merch_catchup_day']=MERCH_CATCHUP_DAY
         if full_lead:
-            run.update(_full_sheet_leads=True, _full_sheet_lead_day=moment.date().isoformat(),
-                       message='Daily Lead Calling from the current Swiggy and Zomato sheets.')
+            run.update(_full_sheet_lead_day=moment.date().isoformat(),
+                       message='Daily Lead Calling for yesterday’s Swiggy and Zomato rows.')
         save_state(run['_plan_key'],rows)
         with connect() as db,db.cursor() as cur:
             cur.execute('SELECT value FROM app_settings WHERE key=%s FOR UPDATE',(KEY,));old=cur.fetchone()

@@ -247,7 +247,10 @@ def field_indices(headers, run):
     date_aliases = {"date", "timestamp", "leaddate", "createdat", "createddate", "creationdate", "leadcreateddate"}
     if payment:
         date_aliases.add('end')
-    date_i = index(headers, date_aliases, "payment END date" if payment else "lead date", optional=payment or source in TEST_SOURCES)
+    if source == 'zomato':
+        date_i = index(headers, {'creationdate'}, 'Creation Date')
+    else:
+        date_i = index(headers, date_aliases, "payment END date" if payment else "lead date", optional=payment or source in TEST_SOURCES)
     return phone_i, name_i, value_i, date_i
 
 
