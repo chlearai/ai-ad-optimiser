@@ -144,6 +144,21 @@ class MiniRobosApiTests(unittest.TestCase):
         self.assertEqual(self.client.get(path, headers=self.auth("view")).status_code, 404)
         self.assertEqual(self.client.post(path + "/generate-reports", headers=self.auth()).status_code, 404)
 
+    def test_dsu_one_registers_once_with_the_intake_prompt(self):
+        from backend.services import mini_robos
+
+        with self.sessions() as db:
+            scheduler = SimpleNamespace(get_jobs=lambda: [])
+            mini_robos.seed_agents(db, scheduler)
+            mini_robos.seed_agents(db, scheduler)
+            agent = db.query(self.Agent).filter_by(slug="dsu-one").one()
+            self.assertEqual((agent.account_id, agent.name, agent.runs_on),
+                             (self.dsu_id, "One", "external_worker"))
+            version = db.query(self.Version).filter_by(agent_id=agent.id).one()
+            self.assertEqual(version.status, "published")
+            for key in ("1214563917695357", "1spLDSpy-0OJGB7X62LZaoi0BkSivvhYd9C8wGLqtsDg", "71625", "CHL-Meta"):
+                self.assertIn(key, version.prompt)
+
     def test_dsu_report_robo_publishes_the_prompt_and_downloads_four_reports(self):
         from openpyxl import load_workbook
         from backend.services import mini_robos

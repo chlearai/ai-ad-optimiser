@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from backend.db.database import SessionLocal
 from backend.db.mini_robos_models import RoboAgent, RoboAlert, RoboAgentKey, RoboAgentVersion, RoboAudit, RoboIncident, RoboRun, utcnow
 from backend.db.models import Account
-from backend.services import dsi_report_robo, dsu_report_robo, mantri_new_lead
+from backend.services import dsi_report_robo, dsu_one, dsu_report_robo, mantri_new_lead
 
 
 logger = logging.getLogger("AdOptima")
@@ -47,6 +47,7 @@ PREVIOUS_SEED_NAMES = {
 }
 WEBCITY_VISITS = "mantri-webcity-site-visits"
 REPORT_PROMPTS = {
+    dsu_one.SLUG: dsu_one.PROMPT,
     WEBCITY_VISITS: """Railway's whatsapp-reports service is the only sender for Mantri Webcity | WhatsApp Site Visits. It runs daily in Asia/Kolkata without a laptop. Publish one plain-text MANTRI WEBCITY | DAILY REPORT with no emojis to Mantri Sales & CHLEAR (Internal) only. Include the publication date and slot.
 8 AM IST (Format 1) - Reconcile yesterday's full day and show today's scheduled visits. Mention any change in total since the evening report.
 7 PM IST (Format 2) - Show today's visits through 7 PM and tomorrow's scheduled visits.
@@ -57,6 +58,8 @@ Send at most once per group, IST publication date and scheduled slot. Check the 
     dsu_report_robo.SLUG: dsu_report_robo.PROMPT,
 }
 SEEDS = (
+    (dsu_one.SLUG, "One", "lead_routing", "external_worker", "DSU", None,
+     "Save DSU B.Tech Meta leads in Sheet1 before manual LeadSquared entry. Check for duplicates first."),
     (WEBCITY_VISITS, "Mantri Webcity | WhatsApp Site Visits | 8 AM & 7 PM IST", "whatsapp_report", "whatsapp_cloud", "Mantri Developers", None,
      "Railway whatsapp-reports is the sole sender. Daily at 08:00 and 19:00 IST. No desktop trigger."),
     (mantri_new_lead.SLUG, "Mantri New lead agent", "lead_routing", "windows_task", "Mantri Developers", None,
@@ -174,7 +177,9 @@ def seed_agents(db, scheduler):
         if not agent:
             source_url = None
             rules = [description]
-            if slug == WEBCITY_VISITS:
+            if slug == dsu_one.SLUG:
+                source_url = dsu_one.SOURCE
+            elif slug == WEBCITY_VISITS:
                 source_url = "https://crm.sakhaa.ai/app/activities"
                 schedule = {"kind": "times", "tz": "Asia/Kolkata", "times": ["08:00", "19:00"], "days": "daily"}
             elif is_eduinfra:
