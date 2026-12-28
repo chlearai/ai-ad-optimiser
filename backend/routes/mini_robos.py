@@ -329,6 +329,17 @@ def agent_detail(agent=Depends(viewed_agent), db: Session = Depends(get_db), use
     }
 
 
+@router.get("/agents/{slug}/intake-check")
+def check_intake(agent=Depends(edited_agent), db: Session = Depends(get_db)):
+    from backend.services import dsu_intake, dsu_one
+    if agent.slug != dsu_one.SLUG or agent.account_id != 1:
+        raise HTTPException(404, "Agent unavailable")
+    account = db.get(Account, agent.account_id)
+    if not account or account.name != "DSU":
+        raise HTTPException(404, "DSU account unavailable")
+    return dsu_intake.diagnostics(account)
+
+
 class AlertRecipients(BaseModel):
     alert_recipients: list[str] = Field(max_length=100)
 

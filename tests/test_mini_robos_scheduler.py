@@ -22,6 +22,29 @@ NOW = datetime(2026, 11, 26, 10, tzinfo=timezone.utc)
 
 
 class SchedulerTests(unittest.TestCase):
+    def test_dsu_one_migrates_once_and_pauses_until_review(self):
+        self.scheduler.add_job(lambda: None, "interval", minutes=5, id="dsu_one_intake")
+        with self.sessions() as db:
+            account = models.Account(name="DSU", account_type=models.AccountType.META, external_id="dsu-fixture")
+            db.add(account)
+            db.flush()
+            agent = RoboAgent(account_id=account.id, slug="dsu-one", name="One",
+                              type="lead_routing", runs_on="external_worker", paused=False)
+            db.add(agent)
+            db.flush()
+            db.add(RoboAgentVersion(agent_id=agent.id, version=1, author="system",
+                                    status="published", prompt="Local"))
+            db.commit()
+            for _ in range(2):
+                mini_robos.seed_agents(db, self.scheduler)
+            self.assertEqual(agent.runs_on, "ops_app_job")
+            self.assertEqual(agent.schedule, {"kind": "interval", "minutes": 5})
+            self.assertTrue(agent.paused)
+            self.assertIsNone(self.scheduler.get_job(agent.job_ref).next_run_time)
+            versions = db.query(RoboAgentVersion).filter_by(agent_id=agent.id).all()
+            self.assertEqual(len(versions), 2)
+            self.assertIn("Lead.Create", next(v for v in versions if v.version == 2).prompt)
+
     def setUp(self):
         root = self.enterContext(tempfile.TemporaryDirectory(dir=Path.cwd()))
         self.engine = create_engine("sqlite:///" + (Path(root) / "ops.sqlite3").as_posix())

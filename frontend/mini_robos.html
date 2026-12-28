@@ -650,6 +650,15 @@
             ]), el('h2', 'Latest error'), el('p', agent.latest_error ||
                 (agent.last_run?.output_count === 0 && agent.expects_output ? 'The last run reported zero output.' : 'No error reported.')));
             if (agent.can_edit) panel.append(button('Edit profile', () => profileEditor(panel)));
+            if (agent.can_edit && slug === 'dsu-one') {
+                const result = el('div');
+                result.setAttribute('role', 'status');
+                panel.append(button('Check connections', async () => {
+                    result.textContent = 'Checking settings without importing leads…';
+                    const data = await api(agentUrl + '/intake-check');
+                    result.replaceChildren(...data.checks.map(message => el('p', message)));
+                }), result);
+            }
         }
 
         function input(value, type = 'text') {

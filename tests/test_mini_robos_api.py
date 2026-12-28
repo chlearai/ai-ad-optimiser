@@ -153,7 +153,8 @@ class MiniRobosApiTests(unittest.TestCase):
             mini_robos.seed_agents(db, scheduler)
             agent = db.query(self.Agent).filter_by(slug="dsu-one").one()
             self.assertEqual((agent.account_id, agent.name, agent.runs_on),
-                             (self.dsu_id, "One", "external_worker"))
+                             (self.dsu_id, "One", "ops_app_job"))
+            self.assertEqual(agent.job_ref, "dsu_one_intake")
             version = db.query(self.Version).filter_by(agent_id=agent.id).one()
             self.assertEqual(version.status, "published")
             for key in ("1214563917695357", "1spLDSpy-0OJGB7X62LZaoi0BkSivvhYd9C8wGLqtsDg", "71625", "CHL-Meta"):

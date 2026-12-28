@@ -26,6 +26,10 @@ def start_scheduler():
     if _scheduler and _scheduler.running:
         return
     _scheduler = BackgroundScheduler()
+    from backend.services import dsu_intake, dsu_one
+    _scheduler.add_job(dsu_intake.run, "interval", minutes=5, id=dsu_one.JOB,
+                       next_run_time=datetime.now(timezone.utc) + timedelta(seconds=45),
+                       max_instances=1, coalesce=True, misfire_grace_time=240, replace_existing=True)
     from backend.services.wa_recurring import tick as wa_tick
     def dsu_daily():
         from backend.dsu_cloud.service import tick

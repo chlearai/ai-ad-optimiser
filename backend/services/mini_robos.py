@@ -58,8 +58,8 @@ Send at most once per group, IST publication date and scheduled slot. Check the 
     dsu_report_robo.SLUG: dsu_report_robo.PROMPT,
 }
 SEEDS = (
-    (dsu_one.SLUG, "One", "lead_routing", "external_worker", "DSU", None,
-     "Save DSU B.Tech Meta leads in Sheet1 before manual LeadSquared entry. Check for duplicates first."),
+    (dsu_one.SLUG, "One", "lead_routing", "ops_app_job", "DSU", dsu_one.JOB,
+     "Verify DSU Meta submissions in Sheet1 before create-only LeadSquared entry every five minutes."),
     (WEBCITY_VISITS, "Mantri Webcity | WhatsApp Site Visits | 8 AM & 7 PM IST", "whatsapp_report", "whatsapp_cloud", "Mantri Developers", None,
      "Railway whatsapp-reports is the sole sender. Daily at 08:00 and 19:00 IST. No desktop trigger."),
     (mantri_new_lead.SLUG, "Mantri New lead agent", "lead_routing", "windows_task", "Mantri Developers", None,
@@ -174,6 +174,7 @@ def seed_agents(db, scheduler):
         schedule = trigger_schedule(jobs[ref].trigger) if ref in jobs else None
         if account is None and (slug in REPORT_PROMPTS or slug == "bhago-support-transfer"):
             continue
+        hold_intake = slug == dsu_one.SLUG and (not agent or agent.runs_on == "external_worker")
         if not agent:
             source_url = None
             rules = [description]
@@ -208,6 +209,19 @@ def seed_agents(db, scheduler):
                 agent.account_id = account
             if ref:
                 agent.schedule = schedule
+        if hold_intake and not agent.paused:
+            agent.paused = True
+            agent.paused_by = "System"
+            agent.paused_at = utcnow()
+            agent.pause_reason = "Applicant imports paused pending review of Google Sheet sharing."
+        if slug == dsu_one.SLUG and agent.account_id == account and agent.runs_on == "external_worker":
+            agent.runs_on = "ops_app_job"
+            agent.job_ref = dsu_one.JOB
+            latest = db.query(RoboAgentVersion).filter_by(agent_id=agent.id).order_by(
+                RoboAgentVersion.version.desc()).first()
+            if latest and latest.version == 1 and latest.author == "system" and latest.status == "published":
+                db.add(RoboAgentVersion(agent_id=agent.id, version=2, prompt=dsu_one.PROMPT,
+                                        rules=[description], status="published", author="system", published_at=utcnow()))
         if slug == WEBCITY_VISITS:
             digest = os.getenv("WEBCITY_REPORTER_HASH", "").strip()
             if re.fullmatch(r"[a-f0-9]{64}", digest):
