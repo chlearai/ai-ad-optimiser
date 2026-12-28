@@ -848,7 +848,7 @@ def _dsi_performance(start_date, end_date, *, daily=False, google_only=False):
     if start_date > end_date:
         return [], None
     google = _dsi_google_by_course(start_date, end_date, include_legacy=not daily,
-                                   require_live=google_only)
+                                   require_live=True)
     meta, _, meta_error = (defaultdict(float), {}, None) if google_only else _dsi_meta_by_course(start_date, end_date)
     counts = defaultdict(lambda: {"leads": 0, "google_leads": 0, "meta_leads": 0})
     for lead in _fetch_dsi_lsq_leads(start_date, end_date):
@@ -869,7 +869,7 @@ def _dsi_performance(start_date, end_date, *, daily=False, google_only=False):
     for course in sorted(google.keys() | meta.keys() | counts.keys(), key=_dept_sort_key):
         row = {"course": course, "department": _get_dsi_dept(course), **counts[course],
                **_platform_spend(google[course], None if meta_error else meta[course])}
-        row["cpl"] = round(row["spend"] / row["leads"]) if row["leads"] and not meta_error else None
+        row["cpl"] = round(row["spend"] / row["leads"]) if row["leads"] else None
         rows.append(row)
     return rows, meta_error
 
@@ -985,7 +985,7 @@ DSI_T4_TARGETS = {
 
 
 def fetch_dsi_application_mis(start_date: str, end_date: str, *, google_only=False) -> Dict[str, Any]:
-    google = _dsi_google_by_course(start_date, end_date, require_live=google_only)
+    google = _dsi_google_by_course(start_date, end_date, require_live=True)
     meta, _, meta_error = (defaultdict(float), {}, None) if google_only else _dsi_meta_by_course(start_date, end_date)
     counts = defaultdict(lambda: {"submitted": 0, "google_submitted": 0, "meta_submitted": 0})
     if start_date <= end_date:
@@ -1007,7 +1007,7 @@ def fetch_dsi_application_mis(start_date: str, end_date: str, *, google_only=Fal
                      "target": DSI_T4_TARGETS.get(course, 0)})
     total = dsi_report_total(rows, ("submitted", "google_submitted", "meta_submitted", "target"), meta_error=meta_error)
     for row in [*rows, total]:
-        row["cpa"] = round(row["spend"] / row["submitted"]) if row["submitted"] and not meta_error else None
+        row["cpa"] = round(row["spend"] / row["submitted"]) if row["submitted"] else None
     return {"rows": rows, "grand_total": {"course": "TOTAL", **total},
             "meta_error": meta_error, "start_date": start_date, "end_date": end_date}
 

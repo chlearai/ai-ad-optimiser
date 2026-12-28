@@ -2154,7 +2154,11 @@
     }
 
     function dsiMetaNotice(error, metric) {
-        return error ? `<p role="status">Meta spend is unavailable. Total Spend shows Google spend only. ${metric} requires complete spend.</p>` : '';
+        if (!error) return '';
+        const note = metric === 'Combined budget balance'
+            ? 'Total Spend shows Google spend only. The combined budget balance requires complete spend.'
+            : `Total Spend and ${metric} use Google spend only.`;
+        return `<p role="status">Meta spend is unavailable. ${note}</p>`;
     }
 
     function dsiMetricTable(title, rows, total, columns, sort = false) {
@@ -4946,7 +4950,7 @@
         }
     })();
     </script>
-<script src="/static/dsu-intelligence.js?v=8"></script>
+<script src="/static/dsu-intelligence.js?v=9"></script>
 <script src="/static/tlg-calling-analysis.js"></script>
 </body>
 </html>

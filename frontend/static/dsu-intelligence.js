@@ -557,6 +557,8 @@ async function dsuIntelligence(brand = 'DSU') {
         const partialSpend = isDsi && !spendFiltered && missingSpend && hasSpend;
         const total = spendFiltered || !hasSpend || (missingSpend && !partialSpend)
             ? null : metrics.reduce((sum, metric) => sum + (metric.cost ?? 0), 0);
+        const googleOnly = partialSpend && Boolean(data.spend.Google);
+        const costBasis = partialSpend && !googleOnly ? null : total;
         const calls=rs=>rs.reduce((a,r)=>a+r.outbound.length,0);
         const fraction=(a,b)=>`${a}/${b} · ${pct(a,b)}`;
         const options=[
@@ -612,7 +614,7 @@ async function dsuIntelligence(brand = 'DSU') {
             .sort((a,b)=>b[1].length-a[1].length||a[0].localeCompare(b[0]));
         const opened=new Set([...body.querySelectorAll('details[open]')].map(d=>d.dataset.id));
         body.innerHTML=`<div class="li-controls"><b>Showing ${n} of ${leads.length} leads</b>${chips}
-            <button class="btn btn-secondary" id="liAll">View All Leads</button></div><div class="li-summary">${[['Paid leads',n],['Applications',submitted],['Spend' + (partialSpend ? ' (partial)' : ''),money(total)],['Cost per lead',money(n&&total!=null&&!partialSpend?total/n:null)],['Cost per application',money(submitted&&total!=null&&!partialSpend?total/submitted:null)],['Outbound logs',calls(rows)]].map(([k,v])=>`<div>${k}<strong>${v}</strong></div>`).join('')}</div>
+            <button class="btn btn-secondary" id="liAll">View All Leads</button></div><div class="li-summary">${[['Paid leads',n],['Applications',submitted],[googleOnly ? 'Google spend only' : partialSpend ? 'Spend (partial)' : 'Spend',money(total)],['Cost per lead',money(n && costBasis != null ? costBasis/n : null)],['Cost per application',money(submitted && costBasis != null ? costBasis/submitted : null)],['Outbound logs',calls(rows)]].map(([k,v])=>`<div>${k}<strong>${v}</strong></div>`).join('')}</div>
             <div class="li-charts">${chartView(charts)}</div>
             <p>Hover for counts and percentages. Select a slice or label to see matching leads. Each selection narrows the current view.</p>
             <div class="li-controls">${options.slice(1,7).map(([k,l,f])=>`<button class="btn btn-secondary" data-mode="${k}">${l} · ${rows.filter(f).length}</button>`).join('')}</div>
@@ -627,7 +629,7 @@ async function dsuIntelligence(brand = 'DSU') {
                 return [h(p),s,r.length,fraction(count(ready,'timely'),ready.length),calls(r),fraction(count(r,'connected'),r.length),count(r,'junk'),fraction(apps,r.length),money(cost),money(apps&&cost!=null?cost/apps:null)];
             }))}
             <p>${isDsi
-                ? 'Google and Meta spend include applicable GST. When a platform is unavailable, partial spend excludes that platform. Combined cost metrics require complete spend.'
+                ? 'Google and Meta spend include applicable GST. When Meta spend is unavailable, CPL and CPA use Google spend only.'
                 : 'Google includes GST. Meta uses Ads Manager spend. Spend is unavailable for chart selections, author or campaign filters and when a platform fails to load.'}</p>
             <h3>Applications against season targets</h3>
             ${table('Program|Selected submissions|Season target|Share of target',programs.map(p=>{

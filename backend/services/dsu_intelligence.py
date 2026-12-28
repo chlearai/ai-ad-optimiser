@@ -92,7 +92,10 @@ def report(db, start, end, account_id=1):
     spend = {"Google": None, "Meta": None}
     if account_id == 2:
         from backend.services import dsi_data
-        spend["Google"] = dict(dsi_data._dsi_google_by_course(start, end))
+        try:
+            spend["Google"] = dict(dsi_data._dsi_google_by_course(start, end, require_live=True))
+        except Exception:
+            pass  # Keep unavailable Google spend distinct from zero.
         meta, _, error = dsi_data._dsi_meta_by_course(start, end)
         targets = dsi_data.DSI_T4_TARGETS
     else:
