@@ -658,6 +658,14 @@
                     const data = await api(agentUrl + '/intake-check');
                     result.replaceChildren(...data.checks.map(message => el('p', message)));
                 }), result);
+                panel.append(button('Connect DSU2 in Meta', async () => {
+                    const data = await api(agentUrl + '/connect-intake-meta', 'POST');
+                    location.assign(data.url);
+                }));
+                const feedback = new URLSearchParams(location.search).get('meta_check');
+                if (feedback) result.textContent = feedback === 'ok' ?
+                    'DSU2 connected. Import status unchanged.' :
+                    'Meta could not verify DSU2 lead access. Check the Page selection and permissions.';
             }
         }
 

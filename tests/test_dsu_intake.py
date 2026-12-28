@@ -22,6 +22,43 @@ class Ledger:
 
 
 class Intake(unittest.TestCase):
+    def test_diagnostics_only_probes_read_access(self):
+        with (patch.object(job, "form_token", return_value="test"),
+              patch.object(job, "graph_get", return_value={"data": []}) as get,
+              patch.object(job, "connect_sheet") as sheet, patch.object(job, "CRM") as crm):
+            crm.return_value.call.return_value = []
+            sheet.return_value.read.return_value = [job.HEADERS]
+            checks = job.diagnostics(Mock())["checks"]
+            get.assert_called_once_with(job.FORM + "/leads", "test", {"fields": "id", "limit": 1})
+            sheet.return_value.read.assert_called_once_with("A1:W1")
+            sheet.return_value.append.assert_not_called()
+            self.assertEqual([c.args[0] for c in crm.return_value.call.call_args_list],
+                             ["RetrieveLeadByPhoneNumber", "Leads.GetByEmailaddress"])
+            self.assertTrue(all("verified" in msg for msg in checks))
+
+    def test_callback_requires_same_browser(self):
+        from backend.services import dsu_page_auth as auth
+        db = Mock()
+        response = auth.finish(db, SimpleNamespace(cookies={}), {"account_id": 1}, "code")
+        self.assertIn("failed", response.headers["location"])
+        db.query.assert_not_called()
+
+    def test_page_validation_before_saving(self):
+        from backend.services import dsu_page_auth as auth
+        db = Mock()
+        req = SimpleNamespace(cookies={auth.COOKIE: "test"})
+        state = dict(account_id=1, binding=auth.sha256(b"test").hexdigest())
+        with patch.object(auth, "page_token", side_effect=job.Stop("missing")):
+            response = auth.finish(db, req, state, "code")
+            self.assertIn("failed", response.headers["location"])
+            db.commit.assert_not_called()
+            db.add.assert_not_called()
+        with patch.object(auth, "page_token", return_value="fixture"), patch.object(auth, "encrypt", return_value="cipher"):
+            response = auth.finish(db, req, state, "code")
+            self.assertIn("meta_check=ok", response.headers["location"])
+            db.commit.assert_called_once()
+            self.assertEqual(db.query.return_value.filter_by.return_value.one_or_none.return_value.value, "cipher")
+
     def setUp(self):
         self.sheet = Ledger()
         self.crm = Mock()

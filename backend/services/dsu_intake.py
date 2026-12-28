@@ -19,9 +19,10 @@ class Stop(RuntimeError):
     """Messages must contain no lead data or credentials."""
 
 
-def form_token(account):
-    from backend.services.connectors import get_meta_access_token
-    token = os.getenv("DSU_META_LEADS_TOKEN") or get_meta_access_token(account)
+TOKEN_KEY = "dsu_one_page_196673630193753"
+
+
+def verify_form(token):
     if not token:
         raise Stop("Connect DSU Meta lead access")
     form = next((f for f in graph_rows(PAGE + "/leadgen_forms", token, "id,name,status")
@@ -29,6 +30,23 @@ def form_token(account):
     if (form.get("name"), form.get("status")) != (NAME, "ACTIVE"):
         raise Stop("Check DSU Page, form and active status")
     return token
+
+
+def form_token(account):
+    from backend.db.models import AppSetting
+    from backend.services.crypto import decrypt
+    from sqlalchemy.orm import object_session
+    if account.id != 1 or account.name != "DSU":
+        raise Stop("DSU account mismatch")
+    saved = object_session(account).query(AppSetting).filter_by(key=TOKEN_KEY).one_or_none()
+    token = decrypt(saved.value) if saved else os.getenv("DSU_META_LEADS_TOKEN")
+    return verify_form(token)
+
+
+def check_read(token):
+    result = graph_get(FORM + "/leads", token, {"fields": "id", "limit": 1})
+    if not isinstance(result.get("data"), list):
+        raise Stop("Check Meta lead read permission")
 
 
 def submissions(account):
@@ -226,22 +244,28 @@ def connect_sheet(account):
 
 
 def diagnostics(account):
-    """Read configuration and form metadata only. No lead retrieval or writes."""
+    """Read-only checks. No applicant answers, CRM writes or Sheet updates."""
     try:
-        form_token(account)
-        meta = "Meta form verified. Lead download permission untested."
+        check_read(form_token(account))
+        meta = "DSU2 form and lead read access verified."
     except Exception:
         meta = "Check DSU Page permissions and DSU_META_LEADS_TOKEN."
     try:
         sheet = connect_sheet(account)
-        google = ("Sheet headers verified. Write permission untested." if sheet.read("A1:W1") == [HEADERS]
-                  else "Check Sheet1 headers.")
+        if sheet.read("A1:W1") != [HEADERS]:
+            google = "Check Sheet1 headers."
+        else:
+            google = "Sheet1 connected. All 23 headers verified."
     except Exception:
         google = "Check DSU_GOOGLE_SA_JSON or DSU Sheets authorization."
     try:
-        CRM(account)
-        lsq = "DSU LeadSquared settings present. API permission untested."
-    except Stop:
+        crm = CRM(account)
+        phone = crm.call("RetrieveLeadByPhoneNumber", {"phone": "0000000000"})
+        email = crm.call("Leads.GetByEmailaddress", {"emailaddress": "dsu-one-check-42965@example.invalid"})
+        if not isinstance(phone, list) or not isinstance(email, list):
+            raise Stop("Unexpected lookup response")
+        lsq = "DSU LeadSquared phone and email lookups verified. Contact creation untested."
+    except Exception:
         lsq = "Check DSU LeadSquared credentials and API host."
     return {"checks": [meta, google, lsq]}
 

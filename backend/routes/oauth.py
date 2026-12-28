@@ -88,6 +88,9 @@ def meta_callback(
     if not code:
         return RedirectResponse(url="/?oauth_error=meta_missing_code")
     payload = parse_state(state)
+    if payload and payload.get("platform") == "dsu-one-meta":
+        from backend.services.dsu_page_auth import finish
+        return finish(db, request, payload, code)
     if not payload or payload.get("platform") != "meta":
         return RedirectResponse(url="/?oauth_error=invalid_state")
     account_id = payload.get("account_id")
