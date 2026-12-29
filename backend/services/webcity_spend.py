@@ -393,7 +393,7 @@ def verified_source_leads(session, day):
 
 def original_daily(raw, amounts, day):
     from backend.services.webcity_report import report_day
-    if any(set(values) != {day} for values in amounts.values()):
+    if set(amounts) != {'meta'} or set(amounts['meta']) != {day}:
         raise ValueError('Unexpected Inputs date')
     # Do not rewrite historical rows or a developer-owned report layout.
     if report_day(raw, day) != raw:
@@ -434,28 +434,15 @@ def run_report():
             values[day] = Decimal(str(row['spend']))
         return values
 
-    for platform, fetch in [('meta', meta_totals), ('google', lambda: google_totals(start, end))]:
-        try:
-            values = fetch()
-            if not values:
-                raise ValueError('No spend rows returned')
-            amounts[platform] = values
-            results.append(f'{platform}: {len(values)} source dates')
-            if end not in values:
-                failures.append(f'{platform}: yesterday unavailable')
-        except Exception as exc:
-            reason = str(exc) if isinstance(exc, WebcityAccessError) else type(exc).__name__
-            if platform == 'google':
-                # Google API Core exposes structured ErrorInfo without raw credentials or headers.
-                error_reason = getattr(exc, 'reason', None)
-                if isinstance(error_reason, str) and re.fullmatch(r'[A-Z_0-9]+', error_reason):
-                    reason += f' ({error_reason})'
-            api_errors = getattr(getattr(exc, 'failure', None), 'errors', [])
-            if api_errors:
-                code = str(api_errors[0].error_code).strip()
-                if re.fullmatch(r'[a-z_]+: [A-Z_0-9]+', code):
-                    reason = code
-            failures.append(f'{platform}: {reason}')
+    # Google spend is handled separately by the browser workflow.
+    try:
+        values = meta_totals()
+        if set(values) != {end}:
+            raise ValueError('Missing or ambiguous Meta date')
+        amounts['meta'] = values
+        results.append('Meta verified / Google separate')
+    except Exception as exc:
+        failures.append('Meta: ' + type(exc).__name__)
 
     try:
         creds = Credentials.from_service_account_info(json.loads(os.environ['MANTRI_GOOGLE_SA_JSON']),

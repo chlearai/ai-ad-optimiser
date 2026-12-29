@@ -35,6 +35,8 @@ class TestSpend(TestCase):
             return Mock()
         self.session.put.side_effect = save
         change = lambda raw: original_daily(raw, {'meta':{DAY:COST}}, DAY)
+        with self.assertRaises(ValueError):
+            original_daily(self.file.content, {'meta':{DAY:COST},'google':{DAY:COST}}, DAY)
         info['editable'] = False
         with self.assertRaises(ValueError):
             update_file(self.session,change,original_report=True)
