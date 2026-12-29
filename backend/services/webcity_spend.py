@@ -168,7 +168,8 @@ def update_file(session, transform, *, original_report=False):
     if read().content != file.content:
         raise ValueError('Concurrent workbook edit')
     upload = base2.replace('/drive/v2/', '/upload/drive/v2/') if original_report else base.replace('/drive/v3/', '/upload/drive/v3/')
-    response = session.patch(upload+
+    send = session.put if original_report else session.patch
+    response = send(upload+
         '?uploadType=media&supportsAllDrives=true', data=output, timeout=45,
         headers={'If-Match':tag,'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
     response.raise_for_status()

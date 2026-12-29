@@ -33,18 +33,18 @@ class TestSpend(TestCase):
             self.assertEqual(headers['If-Match'],info['etag'])
             self.file.content = data
             return Mock()
-        self.session.patch.side_effect = save
+        self.session.put.side_effect = save
         change = lambda raw: original_daily(raw, {'meta':{DAY:COST}}, DAY)
         info['editable'] = False
         with self.assertRaises(ValueError):
             update_file(self.session,change,original_report=True)
-        self.session.patch.assert_not_called()
+        self.session.put.assert_not_called()
         info['editable'] = True
         self.assertEqual(update_file(self.session,change,original_report=True),'updated')
         self.assertEqual(load_workbook(io.BytesIO(self.file.content))['Inputs']['E48'].value,123)
         with self.assertRaisesRegex(ValueError, 'Concurrent'):
             update_file(self.session,change,original_report=True)
-        self.session.patch.assert_called_once()
+        self.session.put.assert_called_once()
 
     def test_report_adds_one_day_per_block_and_preserves_adjacent_data(self):
         from backend.services.webcity_report import report_day
