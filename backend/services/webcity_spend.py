@@ -134,7 +134,7 @@ def reconcile_inputs(raw, amounts_by_platform, through):
     return output.getvalue()
 
 
-def update_file(session, transform):
+def update_file(session, transform, *, original_report=False):
     base = 'https://www.googleapis.com/drive/v3/files/'+TARGET
     def read():
         r = session.get(base+'?alt=media&supportsAllDrives=true',timeout=35)
@@ -142,16 +142,33 @@ def update_file(session, transform):
         return r
     file = read()
     output = transform(file.content)
+    tag = file.headers.get('ETag')
+    if original_report:
+        # Drive v2 exposes the file revision ETag in metadata even when
+        # the v3 media download supplies no usable version header.
+        import hashlib
+        base2 = base.replace('/drive/v3/', '/drive/v2/')
+        meta = session.get(base2, params={'supportsAllDrives':'true',
+            'fields':'id,etag,md5Checksum,editable,mimeType'}, timeout=30)
+        meta.raise_for_status()
+        info = meta.json()
+        if info.get('id') != TARGET or info.get('mimeType') != 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':
+            raise ValueError('Cannot verify workbook identity')
+        if not info.get('editable'):
+            raise ValueError('Cannot verify workbook write access: original file is read-only')
+        if info.get('md5Checksum') != hashlib.md5(file.content, usedforsecurity=False).hexdigest():
+            raise ValueError('Concurrent workbook edit')
+        tag = info.get('etag')
     if output == file.content:
         return 'already matched'
-    tag = file.headers.get('ETag')
     if not tag or tag.startswith('W/'):
         raise ValueError('Cannot verify workbook version: Drive returned no strong ETag')
     if transform(output) != output:
         raise ValueError('Cannot verify workbook mapping: second pass changed output')
     if read().content != file.content:
         raise ValueError('Concurrent workbook edit')
-    response = session.patch(base.replace('/drive/v3/', '/upload/drive/v3/')+
+    upload = base2.replace('/drive/v2/', '/upload/drive/v2/') if original_report else base.replace('/drive/v3/', '/upload/drive/v3/')
+    response = session.patch(upload+
         '?uploadType=media&supportsAllDrives=true', data=output, timeout=45,
         headers={'If-Match':tag,'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
     response.raise_for_status()
@@ -373,6 +390,16 @@ def verified_source_leads(session, day):
         workbook.close()
 
 
+def original_daily(raw, amounts, day):
+    from backend.services.webcity_report import report_day
+    if any(set(values) != {day} for values in amounts.values()):
+        raise ValueError('Unexpected Inputs date')
+    # Do not rewrite historical rows or a developer-owned report layout.
+    if report_day(raw, day) != raw:
+        raise ValueError('Unexpected PPC Report: developer daily rows missing')
+    return reconcile_inputs(raw, amounts, day)
+
+
 def run_report():
     from datetime import date
     from time import sleep
@@ -380,10 +407,8 @@ def run_report():
     from backend.db.database import SessionLocal
     from backend.db.models import Account
     from backend.db.mini_robos_models import RoboAgent, RoboAudit
-    from backend.services.webcity_native import update_native
     from google.auth.transport.requests import AuthorizedSession
     from google.oauth2.service_account import Credentials
-    from googleapiclient.discovery import build
 
     end = datetime.now(IST).date() - timedelta(days=1)
     start = end
@@ -433,7 +458,7 @@ def run_report():
 
     try:
         creds = Credentials.from_service_account_info(json.loads(os.environ['MANTRI_GOOGLE_SA_JSON']),
-            scopes=['https://www.googleapis.com/auth/spreadsheets','https://www.googleapis.com/auth/drive.readonly'])
+            scopes=['https://www.googleapis.com/auth/drive'])
         leads = None
         try:
             with AuthorizedSession(creds) as session:
@@ -441,14 +466,19 @@ def run_report():
             results.append('Developer lead counts reconciled')
         except Exception as exc:
             failures.append(f'Developer lead counts: {type(exc).__name__}')
-        sheets = build('sheets', 'v4', credentials=creds, cache_discovery=False).spreadsheets()
-        results.append('Workbook: ' + update_native(sheets, amounts, end, leads))
+        if leads is not None and amounts:
+            with AuthorizedSession(creds) as session:
+                status = update_file(session, lambda raw: original_daily(raw, amounts, end),
+                                     original_report=True)
+            results.append('Original Inputs: ' + status + ' / 3 PPC dates checked')
     except Exception as exc:
         reason = str(exc) if isinstance(exc, ValueError) and str(exc).startswith((
             'Inputs:', 'Unexpected Inputs', 'Expected one PPC Report', 'Unexpected PPC Report',
             'Missing historical PPC Report', 'Could not reconcile Inputs',
             'Cannot verify workbook', 'Concurrent workbook edit', 'Saved file verification failed',
         )) else type(exc).__name__
+        if getattr(exc, 'response', None) is not None:
+            reason += ' HTTP ' + str(exc.response.status_code)
         failures.append(f'Workbook: {reason}')
         logging.getLogger('AdOptima').exception('Webcity workbook update failed')
 

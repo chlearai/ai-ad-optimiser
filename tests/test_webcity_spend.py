@@ -10,6 +10,42 @@ DAY = date(2026,12,19)
 COST = Decimal('8491.54')
 
 class TestSpend(TestCase):
+    def test_original_daily_conditional_update(self):
+        from backend.services.webcity_spend import TARGET, update_file, original_daily
+        import hashlib
+        report = self.book.create_sheet('PPC Report')
+        for n,label in [(1,'META'), (7,'Google'), (13,'Blended')]:
+            report.cell(n,2,label)
+            report.cell(n+2,2,DAY)
+            report.cell(n+3,2,'Total')
+        self.inputs['C29'] = 'Meta spend (₹)'
+        self.inputs['E48'] = 123
+        self.upload_fixture()
+        self.file.headers = {}
+        meta = Mock()
+        info = dict(id=TARGET, editable=True, etag='"revision"',
+                    mimeType='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    md5Checksum=hashlib.md5(self.file.content, usedforsecurity=False).hexdigest())
+        meta.json.return_value = info
+        self.session.get.side_effect = lambda url, **kw: meta if '/v2/' in url else self.file
+        def save(url, data, headers, timeout):
+            self.assertIn('/upload/drive/v2/files/'+TARGET, url)
+            self.assertEqual(headers['If-Match'],info['etag'])
+            self.file.content = data
+            return Mock()
+        self.session.patch.side_effect = save
+        change = lambda raw: original_daily(raw, {'meta':{DAY:COST}}, DAY)
+        info['editable'] = False
+        with self.assertRaises(ValueError):
+            update_file(self.session,change,original_report=True)
+        self.session.patch.assert_not_called()
+        info['editable'] = True
+        self.assertEqual(update_file(self.session,change,original_report=True),'updated')
+        self.assertEqual(load_workbook(io.BytesIO(self.file.content))['Inputs']['E48'].value,123)
+        with self.assertRaisesRegex(ValueError, 'Concurrent'):
+            update_file(self.session,change,original_report=True)
+        self.session.patch.assert_called_once()
+
     def test_report_adds_one_day_per_block_and_preserves_adjacent_data(self):
         from backend.services.webcity_report import report_day
         from datetime import timedelta

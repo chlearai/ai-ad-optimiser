@@ -73,7 +73,7 @@ SEEDS = (
     ("saburi-fb-insta", "Saburi FB and Insta Robo", "data_sync", "external_worker", "Saburi Plywood", None,
      "Track Facebook and Instagram lead processing for Saburi Plywood."),
     ("webcity-meta-spend", "Webcity Meta spend", "data_sync", "ops_app_job", "Mantri Developers", "webcity_meta_spend",
-     "Verify yesterday's Meta spend in INR. Fill only the matching Inputs C and verify the existing PPC MIS G link."),
+     "Daily 07:00 IST: reconcile yesterday's Webcity Meta and Google spend in the original Inputs C/E and check all three PPC Report tables."),
     ("mantri-mis-refresh", "Mantri MIS refresh", "data_sync", "ops_app_job", "Mantri Developers", "daily_mantri_mis_refresh",
      "Refresh the Serenity project’s daily Meta and Google MIS snapshots through yesterday."),
     ("mantri-webcity-daily-wa-mis", "Webcity Daily WA MIS", "whatsapp_report", "whatsapp_cloud", "Mantri Developers", None,
