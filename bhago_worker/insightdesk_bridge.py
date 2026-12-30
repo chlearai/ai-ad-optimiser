@@ -570,10 +570,8 @@ def preview(run):
             fresh_rows, _, snapshot = read_source(run)
             if select_planned(run, fresh_rows) != rows:
                 raise ValueError('Source data changed while preparing result tracking; no campaign was started.')
-        today = dt.datetime.now(IST).strftime("%Y-%m-%d")
-        name = (f"Payment_Reminder_{today}" if run["calling_type"] == "payment" else
-                f"Lead_Calling_{run['start_date'] or today}_to_{run['end_date'] or today}_{today}")
-        name += ("_TEST" if run["source"] in TEST_SOURCES else "") + "_" + run["id"][:8]
+        from campaign_names import preview_name
+        name = preview_name(dt.datetime.now(IST).date(), run, run['source'] in TEST_SOURCES, connect)
         job = {"runId": run["id"], "source": run["source"], "type": run["calling_type"], "test": run["source"] in TEST_SOURCES,
                "campaignName": name, "recipients": rows, "sourceSnapshot": snapshot}
         job['totalAttempts']=campaign_attempt_budget(run,rows)

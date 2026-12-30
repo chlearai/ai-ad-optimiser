@@ -6,7 +6,7 @@ exports.run=async function({page,PRIVATE,assertWorkspace},request){
  const base=path.join(PRIVATE,'jobs',request.requestId),resultFile=base+'.control-result.json';
  try {
   const task=JSON.parse(fs.readFileSync(base+'.control.json','utf8'));
-  if(!['stop','inspect'].includes(task.action)||!/^((Lead_Calling)|(Payment_Reminder))_/.test(task.campaign))throw new Error('Invalid managed campaign');
+  if(!['stop','inspect'].includes(task.action)||!/^(?:(?:Lead_Calling|Payment_Reminder)_|[0-9]{2}[A-Z][a-z]{2}[0-9]{2}_(?:LC|PR)(?:_[0-9]{2,})?$)/.test(task.campaign))throw new Error('Invalid managed campaign');
   await page.goto('https://samvaad.sakhaa.ai/dashboard/campaign-calls',{waitUntil:'domcontentloaded'});
   await assertWorkspace(page);
   const card=page.locator('div.product-panel').filter({has:page.getByRole('heading',{name:task.campaign,exact:true})});
