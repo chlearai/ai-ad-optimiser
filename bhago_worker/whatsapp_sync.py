@@ -230,7 +230,8 @@ def sync(config,moment=None,allow_send=True):
             if mid and mid not in messages:messages[mid]=api.message(mid)
         projected=projection(entries,messages,retries,calls)
         save_state(PREFIX+'receipts',{'updated_at':now(),'by_call':projected,'messages':messages})
-        changed=write_report(projected) if projected else 0
+        # Preserve delivery receipts and retries without updating the retired lead workbook.
+        changed=0
         return {'state':'ready','updated_at':now(),'linked_calls':len(projected),'delivered':sum(s=='Delivered' for s in projected.values()),
                 'not_delivered':sum(s=='Not Delivered' for s in projected.values()),'pending':sum(not s for s in projected.values()),
                 'report_cells_updated':changed,'resent':resent,'held_resends':held,'saved_sequence_runs':len(entries)}
