@@ -51,7 +51,8 @@ REPORT_PROMPTS = {
     WEBCITY_VISITS: """Railway's whatsapp-reports service is the only sender for Mantri Webcity | WhatsApp Site Visits. It runs daily in Asia/Kolkata without a laptop. Publish one plain-text MANTRI WEBCITY | DAILY REPORT with no emojis to Mantri Sales & CHLEAR (Internal) only. Include the publication date and slot.
 8 AM IST (Format 1) - Reconcile yesterday's full day and show today's scheduled visits. Mention any change in total since the evening report.
 7 PM IST (Format 2) - Show today's visits through 7 PM and tomorrow's scheduled visits.
-Use the authenticated Sakhaa Webcity feed. Count each customer ID once per IST visit date. A revisit requires a verified visit on an earlier date for that ID. A same-day revisit flag alone cannot change a fresh visit into a revisit. Flag unsupported revisit entries for review. Compare normalized Indian mobile numbers across CRM records to flag possible duplicates. Never merge on name or shared mobile alone. Never print phone numbers.
+Use the authenticated Sakhaa Webcity feed. Count each customer ID once per IST visit date. A revisit requires a verified visit on an earlier date for that ID. A same-day revisit flag alone cannot change a fresh visit into a revisit. Compare normalized Indian mobile numbers across CRM records to flag possible duplicates. Never merge on name or shared mobile alone. Never print phone numbers.
+For both reports keep unsupported revisit flags and shared mobile warnings in the private Railway review ledger only. Exclude the CRM entries to verify section and all review notes from WhatsApp. End each message with the schedule and any scheduled customers.
 Show total visits, fresh visits excluding direct walk-ins, direct walk-ins and revisits. Use the lead source to identify direct walk-ins. A Meta customer checked in at reception is a fresh Meta visit unless there is an earlier visit. Include the source beside each visitor and scheduled customer, with appointment times in IST. Exclude imports for other dates, tests, cancelled or superseded appointments and no-shows. Use confirmed appointment times, never reminder deadlines. Omit contact details and sales notes.
 Send at most once per group, IST publication date and scheduled slot. Check the connected account, destination, history and persistent claim before sending. Withhold the report on verification failure. Never retry an ambiguous send. Record results in Auto Agents. Keep the local schedule disabled.""",
     mantri_new_lead.SLUG: mantri_new_lead.PROMPT,
@@ -237,9 +238,10 @@ def seed_agents(db, scheduler):
                 if agent.runs_on == "whatsapp_cloud":
                     current = db.query(RoboAgentVersion).filter_by(agent_id=agent.id).order_by(
                         RoboAgentVersion.version.desc()).first()
-                    if (current and current.version == 2 and current.author == "system"
-                            and current.status == "published" and "Count a returning visitor as a revisit." in current.prompt):
-                        db.add(RoboAgentVersion(agent_id=agent.id, version=3, prompt=REPORT_PROMPTS[slug],
+                    if (current and current.author == "system" and current.status == "published"
+                            and ((current.version == 2 and "Count a returning visitor as a revisit." in current.prompt)
+                                 or (current.version == 3 and "Flag unsupported revisit entries for review." in current.prompt))):
+                        db.add(RoboAgentVersion(agent_id=agent.id, version=current.version+1, prompt=REPORT_PROMPTS[slug],
                             rules=current.rules, input_source=current.input_source, recipients=current.recipients,
                             status="published", author="system", published_at=utcnow()))
                 if agent.runs_on == "external_worker" or not agent.owner:
