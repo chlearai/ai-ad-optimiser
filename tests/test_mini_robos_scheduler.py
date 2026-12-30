@@ -137,7 +137,14 @@ class SchedulerTests(unittest.TestCase):
             published = db.query(RoboAgentVersion).filter_by(agent_id=agent.id, version=4).one()
             self.assertIn("private Railway review ledger only", published.prompt)
             self.assertIn("all review notes from WhatsApp", published.prompt)
-            self.assertEqual(db.query(RoboAgentVersion).filter_by(agent_id=agent.id).count(), 4)
+            published.prompt = "Keep in the private Railway review ledger only."
+            db.commit()
+            for _ in range(2):
+                mini_robos.seed_agents(db, self.scheduler)
+            latest = db.query(RoboAgentVersion).filter_by(agent_id=agent.id, version=5).one()
+            for phrase in ("Total leads", "LEADS META", "normalized mobile or email", "through 19:00"):
+                self.assertIn(phrase, latest.prompt)
+            self.assertEqual(db.query(RoboAgentVersion).filter_by(agent_id=agent.id).count(), 5)
             self.assertEqual(db.query(RoboAgentKey).filter_by(agent_id=agent.id).count(), 1)
 
     def test_webcity_whatsapp_mis_is_seeded_under_mantri_developers(self):
