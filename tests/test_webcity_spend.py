@@ -10,6 +10,43 @@ DAY = date(2026,12,19)
 COST = Decimal('8491.54')
 
 class TestSpend(TestCase):
+    def test_january_daily_dates_exclude_targets(self):
+        from backend.services.webcity_spend import locate
+        day = date(2027, 1, 1)
+        self.inputs['B9'] = self.inputs['B61'] = day
+        self.assertEqual(locate(self.inputs, day), 61)
+        self.inputs['B62'] = day
+        with self.assertRaises(ValueError):
+            locate(self.inputs, day)
+
+    def test_daily_google_safeguards(self):
+        from backend.services.webcity_spend import google_daily, sync_google_daily
+        from unittest.mock import patch
+        report = self.book.create_sheet('PPC Report')
+        for n,label in [(1,'META'), (7,'Google'), (13,'Blended')]:
+            report.cell(n,2,label)
+            report.cell(n+2,2,DAY)
+            report.cell(n+3,2,'Total')
+        self.inputs['E29'] = 'Google spend (₹)'
+        self.inputs['E48'].number_format = '#,##0.00'
+        self.inputs['C48'] = 4350.34
+        self.upload_fixture()
+        cost = Decimal('1467.47')
+        output = google_daily(self.file.content, DAY, cost)
+        self.assertEqual(output, google_daily(output, DAY, cost))
+        sheet = load_workbook(io.BytesIO(output))['Inputs']
+        self.assertEqual(sheet['C48'].value, 4350.34)
+        self.assertEqual(sheet['E48'].value, 1467.47)
+        for old in [1, 0, '=1+1']:
+            self.inputs['E48'] = old
+            self.upload_fixture()
+            with self.assertRaisesRegex(ValueError, 'conflicting'):
+                google_daily(self.file.content, DAY, cost)
+        with patch('backend.services.webcity_spend.google_totals', return_value={}):
+            with self.assertRaisesRegex(ValueError, 'Missing Google'):
+                sync_google_daily(self.session, DAY)
+            self.session.put.assert_not_called()
+
     def test_original_daily_conditional_update(self):
         from backend.services.webcity_spend import TARGET, update_file, original_daily
         import hashlib

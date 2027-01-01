@@ -17,9 +17,10 @@ ACCOUNT = '659767289051926'
 
 def locate(sheet, day):
     hits = []
+    # Inputs B9 and other monthly targets repeat the first of each month.
+    first = {'Inputs': 30, 'PPC MIS': 11}.get(sheet.title, 1)
     for i, (value,) in enumerate(sheet.iter_rows(min_col=2, max_col=2,
-            min_row=11 if sheet.title == 'PPC MIS' else 1, values_only=True),
-            11 if sheet.title == 'PPC MIS' else 1):
+            min_row=first, values_only=True), first):
         if isinstance(value, datetime):
             value = value.date()
         if isinstance(value, str):
@@ -260,7 +261,7 @@ def google_totals(start, end):
                  "metrics.cost_micros FROM customer "
                  f"WHERE segments.date BETWEEN '{start.isoformat()}' AND '{end.isoformat()}'")
         def query_rows(connection):
-            return list(connection.get_service('GoogleAdsService').search(customer_id=GOOGLE_ID, query=query))
+            return list(connection.get_service('GoogleAdsService').search(customer_id=GOOGLE_ID, query=query, timeout=20))
 
         try:
             rows = query_rows(client)
@@ -274,7 +275,7 @@ def google_totals(start, end):
             grants = None
             try:
                 service = client.get_service('CustomerService')
-                grants = {r.split('/')[-1] for r in service.list_accessible_customers().resource_names}
+                grants = {r.split('/')[-1] for r in service.list_accessible_customers(timeout=12).resource_names}
             except Exception:
                 pass
             paths = [linked]
@@ -401,6 +402,30 @@ def original_daily(raw, amounts, day):
     return reconcile_inputs(raw, amounts, day)
 
 
+def google_daily(raw, day, amount):
+    """Only fill a blank Google input for one closed day in the original file."""
+    from backend.services.webcity_report import report_day
+    book = load_workbook(io.BytesIO(raw), read_only=True, data_only=False)
+    try:
+        inputs = book['Inputs']
+        cell = 'E' + str(locate(inputs, day))
+        prior = inputs[cell].value
+        if prior is not None and (type(prior) not in (float, int) or Decimal(str(prior)) != amount):
+            raise ValueError('Google input occupied or conflicting')
+    finally:
+        book.close()
+    if report_day(raw, day) != raw:
+        raise ValueError('Missing Google report date')
+    return reconcile_inputs(raw, {'google': {day: amount}}, day)
+
+
+def sync_google_daily(session, day):
+    totals = google_totals(day, day)
+    if set(totals) != {day}:
+        raise ValueError('Missing Google account total')
+    return update_file(session, lambda raw: google_daily(raw, day, totals[day]), original_report=True)
+
+
 def run_report():
     from datetime import date
     from time import sleep
@@ -434,13 +459,12 @@ def run_report():
             values[day] = Decimal(str(row['spend']))
         return values
 
-    # Google spend is handled separately by the browser workflow.
     try:
         values = meta_totals()
         if set(values) != {end}:
             raise ValueError('Missing or ambiguous Meta date')
         amounts['meta'] = values
-        results.append('Meta verified / Google separate')
+        results.append('Meta verified')
     except Exception as exc:
         failures.append('Meta: ' + type(exc).__name__)
 
@@ -469,6 +493,22 @@ def run_report():
             reason += ' HTTP ' + str(exc.response.status_code)
         failures.append(f'Workbook: {reason}')
         logging.getLogger('AdOptima').exception('Webcity workbook update failed')
+
+    # Isolate Ads access failures from the Meta write. Re-read the revision
+    # after that write so the conditional upload cannot revert another edit.
+    try:
+        google_creds = Credentials.from_service_account_info(
+            json.loads(os.environ['MANTRI_GOOGLE_SA_JSON']),
+            scopes=['https://www.googleapis.com/auth/drive'])
+        with AuthorizedSession(google_creds) as session:
+            state = sync_google_daily(session, end)
+        results.append('Google verified / Inputs E: ' + state)
+    except WebcityAccessError:
+        failures.append('Google: Webcity read access unavailable')
+    except Exception as exc:
+        safe = ('Google input occupied or conflicting', 'Missing Google report date',
+                'Missing Google account total')
+        failures.append('Google: ' + (str(exc) if str(exc) in safe else type(exc).__name__))
 
     action = f'{start} to {end}: ' + ' / '.join(results + failures)
     with SessionLocal.begin() as db:
