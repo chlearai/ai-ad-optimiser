@@ -50,6 +50,10 @@ def start_scheduler():
     _scheduler.add_job(webcity_spend, 'cron', hour=7, minute=0, timezone='Asia/Kolkata',
                        id='webcity_meta_spend', replace_existing=True, max_instances=1,
                        coalesce=True, misfire_grace_time=3600)
+    from backend.services.webcity_spend import recheck_ppc
+    _scheduler.add_job(recheck_ppc, 'cron', hour='7,8', minute='15,45', timezone='Asia/Kolkata',
+                       id='webcity_ppc_recheck', replace_existing=True, max_instances=1,
+                       coalesce=True, misfire_grace_time=600)
     # Recalculate schedules every minute
     _scheduler.add_job(_reschedule_all, 'interval', minutes=1, id='schedule_refresher', replace_existing=True)
     # Auto-refresh live account metrics every 10 minutes

@@ -426,6 +426,43 @@ def sync_google_daily(session, day):
     return update_file(session, lambda raw: google_daily(raw, day, totals[day]), original_report=True)
 
 
+def refresh_ppc(session, day):
+    from backend.services.webcity_recalc import recalculate
+    missing = []
+
+    def transform(raw):
+        updated, absent = recalculate(raw, day)
+        missing[:] = absent
+        return updated
+
+    # update_file validates the revision, checks a second calculation is
+    # identical, and downloads the actual saved bytes before reporting success.
+    state = update_file(session, transform, original_report=True)
+    return state, missing
+
+
+def recheck_ppc():
+    """Catch late browser entries and developer refreshes without rerunning ads."""
+    from backend.db.database import SessionLocal
+    from backend.db.mini_robos_models import RoboAgent, RoboAudit
+    from google.auth.transport.requests import AuthorizedSession
+    from google.oauth2.service_account import Credentials
+    day = datetime.now(IST).date() - timedelta(days=1)
+    with SessionLocal() as db:
+        if db.query(RoboAgent).filter_by(slug='webcity-meta-spend').one().paused:
+            return
+    creds = Credentials.from_service_account_info(json.loads(os.environ['MANTRI_GOOGLE_SA_JSON']),
+        scopes=['https://www.googleapis.com/auth/drive'])
+    with AuthorizedSession(creds) as session:
+        state, missing = refresh_ppc(session, day)
+    if state == 'updated' or missing:
+        with SessionLocal.begin() as db:
+            agent = db.query(RoboAgent).filter_by(slug='webcity-meta-spend').one()
+            detail = 'missing ' + ', '.join(missing) if missing else '3 PPC tables verified'
+            db.add(RoboAudit(agent_id=agent.id, who='Webcity PPC',
+                             action=f'{day}: {state}, {detail}', detail={}))
+
+
 def run_report():
     from datetime import date
     from time import sleep
@@ -509,6 +546,25 @@ def run_report():
         safe = ('Google input occupied or conflicting', 'Missing Google report date',
                 'Missing Google account total')
         failures.append('Google: ' + (str(exc) if str(exc) in safe else type(exc).__name__))
+
+    # Always process verified sheet inputs, even if one API was unavailable
+    # or a browser entry arrived before this run.
+    try:
+        report_creds = Credentials.from_service_account_info(
+            json.loads(os.environ['MANTRI_GOOGLE_SA_JSON']),
+            scopes=['https://www.googleapis.com/auth/drive'])
+        with AuthorizedSession(report_creds) as session:
+            state, missing = refresh_ppc(session, end)
+        if missing:
+            failures.append('PPC incomplete: missing ' + ', '.join(missing))
+        else:
+            results.append('3 PPC tables and totals verified: ' + state)
+    except Exception as exc:
+        reason = str(exc) if isinstance(exc, ValueError) and str(exc).startswith((
+            'Missing PPC', 'Missing or', 'Unexpected PPC', 'Duplicate PPC',
+            'Concurrent workbook edit', 'Saved file verification failed',
+        )) else type(exc).__name__
+        failures.append('PPC refresh: ' + reason)
 
     action = f'{start} to {end}: ' + ' / '.join(results + failures)
     with SessionLocal.begin() as db:
